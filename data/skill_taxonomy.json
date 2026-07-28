@@ -1,0 +1,36 @@
+{
+  "datos": [
+    "SQL",
+    "Excel avanzado",
+    "Python",
+    "Análisis exploratorio",
+    "Power BI"
+  ],
+  "ml_ia": [
+    "Machine Learning",
+    "Deep Learning",
+    "NLP",
+    "Estadística aplicada",
+    "MLOps"
+  ],
+  "programacion": [
+    "Python",
+    "JavaScript",
+    "Java",
+    "Git",
+    "APIs REST"
+  ],
+  "cloud": [
+    "AWS",
+    "Azure",
+    "Docker",
+    "Kubernetes"
+  ],
+  "blandas": [
+    "Comunicación",
+    "Trabajo en equipo",
+    "Resolución de problemas",
+    "Adaptabilidad",
+    "Liderazgo"
+  ]
+}

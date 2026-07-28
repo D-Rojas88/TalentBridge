@@ -1,0 +1,157 @@
+"""
+TalentBridge - Módulo de explicabilidad (XAI)
+
+Enfoque: modelo interpretable por diseño ("glass box") en lugar de
+explicaciones post-hoc sobre una caja negra. El puntaje de
+compatibilidad se descompone de forma auditable en la contribución de
+cada habilidad requerida, lo cual es más trazable para el usuario final
+(estudiante/empresa) que una atribución tipo SHAP, y evita la
+dependencia externa de esa librería.
+
+Además de las habilidades, evalúa el ajuste de perfil académico
+(carrera requerida y año de graduación buscado) y lo usa para modular
+el puntaje final.
+
+Salidas:
+  - Puntaje global de compatibilidad (habilidades + perfil académico)
+  - Contribución de cada habilidad requerida al puntaje
+  - Brechas de habilidades (requeridas y no cubiertas / cubiertas parcialmente)
+  - Recomendaciones de mejora priorizadas por impacto potencial
+"""
+import json
+from pathlib import Path
+
+import joblib
+import pandas as pd
+
+from features import build_features, load_taxonomy, skill_category_map, compatibility_score, profile_fit, FEATURE_COLUMNS
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DATA_DIR = BASE_DIR / "data"
+MODELS_DIR = BASE_DIR / "models"
+
+GAP_THRESHOLD = 0.8  # nivel mínimo para considerar la habilidad "cubierta" (verde)
+# Antes en 0.6, distinto del umbral visual de color (verde >= 80%), lo que
+# causaba contradicciones: una habilidad se veía amarilla ("por trabajar")
+# pero igual contaba como "cubierta" en el veredicto. Ahora ambos usan
+# el mismo 80%, así que el color siempre coincide con el veredicto.
+
+RECOMMENDATION_TEMPLATES = {
+    "datos": "Refuerza {skill} con el curso de Analítica de Datos de la Universidad EAN, o 'Google Data Analytics' en Coursera.",
+    "ml_ia": "Profundiza en {skill} con la línea de Inteligencia Artificial de la Universidad EAN, o el curso de Machine Learning de Andrew Ng en Coursera.",
+    "programacion": "Practica {skill} en el laboratorio de programación de la Universidad EAN, o con ejercicios guiados en freeCodeCamp.",
+    "cloud": "Obtén una certificación de fundamentos en {skill} mediante AWS Skill Builder / Microsoft Learn (gratuitos), o el curso de Cloud Computing de la Universidad EAN.",
+    "blandas": "Desarrolla {skill} en los talleres del Centro de Desarrollo Profesional de la Universidad EAN, o proyectos colaborativos estudiantiles.",
+}
+
+
+def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy: dict,
+                  cand_profile: tuple = None, req_profile: tuple = None):
+    """cand_profile: (carrera, anio_graduacion) del candidato.
+    req_profile: (carrera_requerida, anio_graduacion_buscado) de la vacante.
+    Si no se dan, se asume que el perfil académico sí encaja (compatibilidad
+    solo por habilidades) — útil para pruebas rápidas."""
+    cat_map = skill_category_map(taxonomy)
+    total_w = sum(required_skills.values()) or 1e-9
+
+    breakdown = []
+    gaps = []
+    for skill, importance in sorted(required_skills.items(), key=lambda x: -x[1]):
+        level = candidate_skills.get(skill, 0.0)
+        contribution = (importance * level) / total_w
+        covered = level >= GAP_THRESHOLD
+        breakdown.append({
+            "habilidad": skill,
+            "importancia_requerida": round(importance, 2),
+            "nivel_candidato": round(level, 2),
+            "contribucion_al_puntaje": round(contribution, 4),
+            "cubierta": covered,
+        })
+        if not covered:
+            gaps.append({
+                "habilidad": skill,
+                "categoria": cat_map.get(skill, "otra"),
+                "importancia": importance,
+                "nivel_actual": level,
+            })
+
+    # Ordenar brechas por severidad: primero las de ausencia total
+    # (nivel 0, más graves), luego las parciales — dentro de cada grupo,
+    # por importancia descendente. Antes se ordenaban solo por
+    # importancia, lo que podía mostrar una brecha parcial como
+    # "principal" aunque hubiera otra con ausencia total pero menor peso.
+    gaps.sort(key=lambda g: (g["nivel_actual"] > 0, -g["importancia"]))
+
+    # Recomendaciones: priorizadas por severidad (igual criterio que arriba)
+    gaps_sorted = gaps[:3]
+    recommendations = []
+    for g in gaps_sorted:
+        template = RECOMMENDATION_TEMPLATES.get(g["categoria"], "Refuerza {skill}.")
+        recommendations.append(template.format(skill=g["habilidad"]))
+    if not recommendations:
+        recommendations.append("El perfil cubre todas las habilidades requeridas; mantener actualización continua.")
+
+    # Ajuste de perfil académico (carrera + año de graduación)
+    if cand_profile is not None and req_profile is not None:
+        carrera_ok, graduacion_ok = profile_fit(cand_profile[0], cand_profile[1], req_profile[0], req_profile[1])
+    else:
+        carrera_ok, graduacion_ok = True, True
+
+    # Puntaje de habilidades: promedio ponderado menos penalización
+    # explícita por ausencia total, modulado por el ajuste de perfil
+    # académico (ver compatibility_score). Es el mismo cálculo usado
+    # para ordenar la lista de vacantes sugeridas, así que nunca se
+    # contradice entre pantallas.
+    puntaje_habilidades, puntaje_bruto, penalizacion = compatibility_score(
+        candidate_skills, required_skills, profile_ok=(carrera_ok, graduacion_ok)
+    )
+
+    # Predicción del modelo entrenado (clasificador), como validación
+    # adicional (usada para el criterio técnico F1 >= 0.75), pero no
+    # como el número principal que ve el usuario.
+    pair_df = pd.DataFrame([{
+        "candidato_id": "tmp", "vacante_id": "tmp",
+        "candidato_habilidades": json.dumps(candidate_skills, ensure_ascii=False),
+        "vacante_habilidades": json.dumps(required_skills, ensure_ascii=False),
+        "exp_gap_meses": 0, "match": 0,
+    }])
+    feat_df = build_features(pair_df, taxonomy)
+    X = feat_df[FEATURE_COLUMNS]
+    proba = model.predict_proba(X)[0, 1]
+    prediccion = "Match" if proba >= 0.5 else "No match"
+
+    # Brecha crítica: habilidad requerida donde el candidato tiene nivel
+    # 0 (ausencia total, no solo "desarrollo insuficiente"). Aunque el
+    # puntaje ponderado global sea alto por otras habilidades de mayor
+    # peso, esto se marca aparte porque una ausencia total de una
+    # habilidad pedida es una señal de riesgo distinta a un nivel bajo.
+    brechas_criticas = [g["habilidad"] for g in gaps if g["nivel_actual"] == 0]
+
+    return {
+        "puntaje_compatibilidad": round(float(puntaje_habilidades), 4),
+        "puntaje_bruto": round(float(puntaje_bruto), 4),
+        "penalizacion_aplicada": round(float(penalizacion), 4),
+        "carrera_ok": carrera_ok,
+        "graduacion_ok": graduacion_ok,
+        "prediccion_modelo": prediccion,
+        "confianza_modelo": round(float(proba if prediccion == "Match" else 1 - proba), 4),
+        "brechas_criticas": brechas_criticas,
+        "desglose_por_habilidad": breakdown,
+        "brechas": gaps,
+        "recomendaciones": recommendations,
+    }
+
+
+def demo():
+    model = joblib.load(MODELS_DIR / "matching_model.joblib")
+    taxonomy = load_taxonomy(DATA_DIR / "skill_taxonomy.json")
+
+    candidate_skills = {"Python": 0.9, "SQL": 0.7, "Comunicación": 0.8, "Excel avanzado": 0.6}
+    required_skills = {"Python": 1.0, "Machine Learning": 0.9, "SQL": 0.7, "Comunicación": 0.5}
+
+    result = explain_pair(candidate_skills, required_skills, model, taxonomy)
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    demo()
