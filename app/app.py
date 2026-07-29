@@ -196,6 +196,65 @@ def radar_chart_svg(items):
     return svg
 
 
+FICTICIAS_EMPRESAS_HISTORIAL = [
+    "TechNova", "Grupo Andino", "Consultora Delta", "InnovaCorp Colombia",
+    "Soluciones Ágiles", "Data Studio", "Bright Consulting", "NextWave Digital",
+]
+CARGOS_GENERICOS = ["Practicante", "Auxiliar", "Asistente Junior", "Analista en formación"]
+
+
+def generate_work_history(c_row):
+    """Historial laboral ILUSTRATIVO, generado solo para que la demo se
+    vea completa — el dataset documentado del anteproyecto únicamente
+    registra meses totales de experiencia, no empresas ni cargos
+    reales. Es determinista (misma semilla por candidato) para que no
+    cambie entre recargas de la página."""
+    total = int(c_row["experiencia_meses"])
+    if total == 0:
+        return []
+    seed = int(c_row["candidato_id"].lstrip("C")) + 9999
+    rng = np.random.default_rng(seed)
+    n_jobs = 2 if (total > 8 and rng.random() < 0.5) else 1
+
+    if n_jobs == 1:
+        duraciones = [total]
+    else:
+        primera = max(1, total // 2 + int(rng.integers(-2, 3)))
+        primera = min(primera, total - 1)
+        duraciones = [total - primera, primera]
+
+    empresas = rng.choice(FICTICIAS_EMPRESAS_HISTORIAL, size=n_jobs, replace=False)
+    cargos = rng.choice(CARGOS_GENERICOS, size=n_jobs, replace=False)
+    return [
+        {"empresa": empresas[i], "cargo": cargos[i], "meses": duraciones[i]}
+        for i in range(n_jobs)
+    ]
+
+
+def attachment_preview_html(c_row):
+    """Contenido del 'adjunto' de hoja de vida — ilustrativo, pensado
+    para el botón de la demo, no una página nueva. Reutiliza el
+    historial laboral generado y las habilidades principales."""
+    cskills = json.loads(c_row["habilidades"])
+    ranked = sorted(cskills.items(), key=lambda x: -x[1])[:5]
+    tags = "".join('<span class="tb-tag">' + s + '</span>' for s, _ in ranked)
+    historial = generate_work_history(c_row)
+
+    html = '<div style="font-size:11px; color:#94a3b8; font-style:italic; margin-bottom:10px;">'
+    html += '📎 CV_' + c_row['candidato_id'] + '.pdf — documento ilustrativo (funcionalidad de adjuntos simulada para la demo)</div>'
+    html += '<div style="font-weight:700; font-size:15px;">' + c_row['candidato_id'] + ' · ' + c_row['carrera'] + '</div>'
+    html += '<div style="color:#6b7280; font-size:12px; margin-bottom:12px;">Semestre ' + str(c_row['semestre']) + ' · Graduación ' + str(c_row['anio_graduacion']) + '</div>'
+    html += '<div style="font-weight:700; font-size:12px; margin-bottom:6px;">Historial laboral</div>'
+    if not historial:
+        html += '<div style="font-size:12px; color:#6b7280; margin-bottom:10px;">Sin experiencia laboral registrada.</div>'
+    else:
+        for job in historial:
+            html += '<div style="font-size:12px; color:#374151; margin-bottom:4px;">• ' + job["cargo"] + ' — ' + job["empresa"] + ' (' + str(job["meses"]) + ' meses)</div>'
+    html += '<div style="font-weight:700; font-size:12px; margin:12px 0 6px;">Principales habilidades</div>'
+    html += '<div>' + tags + '</div>'
+    return html
+
+
 def render_match_body(result):
     """Bloque compartido de análisis (veredicto + radar + explicación +
     clasificación del modelo + brechas). Se usa tanto en la vista
@@ -336,306 +395,380 @@ st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
 # ===========================================================================
 if st.session_state.role == "candidato":
 
-    ranked = score_all_vacancies(cand_row["habilidades"], cand_row["carrera"], int(cand_row["anio_graduacion"]))
-    top5 = ranked.head(5)
+    tab_vacantes, tab_eventos, tab_cursos = st.tabs(["Vacantes", "Eventos", "Cursos"])
 
-    if (st.session_state.selected_vacancy is None
-            or st.session_state.selected_vacancy not in ranked["vacante_id"].values):
-        st.session_state.selected_vacancy = top5.iloc[0]["vacante_id"]
+    with tab_vacantes:
 
-    if st.session_state.view == "list":
-        top_own_skills = sorted(cand_skills.items(), key=lambda x: -x[1])[:6]
-        tags_html = ""
-        for s, _ in top_own_skills:
-            tags_html += '<span class="tb-tag">' + s + '</span>'
+        ranked = score_all_vacancies(cand_row["habilidades"], cand_row["carrera"], int(cand_row["anio_graduacion"]))
+        top5 = ranked.head(5)
 
-        greeting_html = '<div class="tb-card">'
-        greeting_html += '<div style="font-size:24px; font-weight:800; color:#111827;">Hola, ' + DEMO_CANDIDATE_ID + ' 👋</div>'
-        greeting_html += '<div style="color:#6b7280; font-size:14px; margin-bottom:10px;">'
-        greeting_html += cand_row['carrera'] + ' · semestre ' + str(cand_row['semestre']) + ' · ' + str(cand_row['experiencia_meses']) + ' meses de experiencia'
-        greeting_html += '</div><div>' + tags_html + '</div></div>'
-        st.markdown(greeting_html, unsafe_allow_html=True)
+        if (st.session_state.selected_vacancy is None
+                or st.session_state.selected_vacancy not in ranked["vacante_id"].values):
+            st.session_state.selected_vacancy = top5.iloc[0]["vacante_id"]
 
-        st.markdown('<div style="font-weight:700; font-size:17px; margin:6px 0 10px;">Tus 5 vacantes con mayor compatibilidad</div>',
-                    unsafe_allow_html=True)
+        if st.session_state.view == "list":
+            top_own_skills = sorted(cand_skills.items(), key=lambda x: -x[1])[:6]
+            tags_html = ""
+            for s, _ in top_own_skills:
+                tags_html += '<span class="tb-tag">' + s + '</span>'
 
-        for _, v in top5.iterrows():
-            pct = v["score"] * 100
-            row_col1, row_col2 = st.columns([5, 1])
-            with row_col1:
-                row_html = '<div class="tb-vac-row"><div>'
-                row_html += '<div style="font-weight:700; font-size:15px;">' + v['titulo'] + ' · ' + v['empresa'] + '</div>'
-                row_html += '<div style="color:#6b7280; font-size:12px;">' + v['sector'] + ' · ' + v['nivel'] + ' · Vacante ' + v['vacante_id'] + '</div>'
-                row_html += '</div><div class="tb-vac-badge" style="background:' + color_for(pct) + ';">' + f"{pct:.0f}%" + '</div></div>'
-                st.markdown(row_html, unsafe_allow_html=True)
-            with row_col2:
-                if st.button("Ver vacante", key="btn_" + v['vacante_id']):
-                    st.session_state.selected_vacancy = v["vacante_id"]
-                    st.session_state.view = "detail"
-                    st.rerun()
+            greeting_html = '<div class="tb-card">'
+            greeting_html += '<div style="font-size:24px; font-weight:800; color:#111827;">Hola, ' + DEMO_CANDIDATE_ID + ' 👋</div>'
+            greeting_html += '<div style="color:#6b7280; font-size:14px; margin-bottom:10px;">'
+            greeting_html += cand_row['carrera'] + ' · semestre ' + str(cand_row['semestre']) + ' · ' + str(cand_row['experiencia_meses']) + ' meses de experiencia'
+            greeting_html += '</div><div>' + tags_html + '</div></div>'
+            st.markdown(greeting_html, unsafe_allow_html=True)
 
-        st.caption(
-            "F1 del modelo: " + str(metrics['f1']) + " (objetivo >= 0.75) · AUC: " + str(metrics['auc'])
-            + " · Evaluado sobre " + str(metrics['n_test']) + " pares de prueba"
+            st.markdown('<div style="font-weight:700; font-size:17px; margin:6px 0 10px;">Tus 5 vacantes con mayor compatibilidad</div>',
+                        unsafe_allow_html=True)
+
+            for _, v in top5.iterrows():
+                pct = v["score"] * 100
+                row_col1, row_col2 = st.columns([5, 1])
+                with row_col1:
+                    row_html = '<div class="tb-vac-row"><div>'
+                    row_html += '<div style="font-weight:700; font-size:15px;">' + v['titulo'] + ' · ' + v['empresa'] + '</div>'
+                    row_html += '<div style="color:#6b7280; font-size:12px;">' + v['sector'] + ' · ' + v['nivel'] + ' · Vacante ' + v['vacante_id'] + '</div>'
+                    row_html += '</div><div class="tb-vac-badge" style="background:' + color_for(pct) + ';">' + f"{pct:.0f}%" + '</div></div>'
+                    st.markdown(row_html, unsafe_allow_html=True)
+                with row_col2:
+                    if st.button("Ver vacante", key="btn_" + v['vacante_id']):
+                        st.session_state.selected_vacancy = v["vacante_id"]
+                        st.session_state.view = "detail"
+                        st.rerun()
+
+            st.caption(
+                "F1 del modelo: " + str(metrics['f1']) + " (objetivo >= 0.75) · AUC: " + str(metrics['auc'])
+                + " · Evaluado sobre " + str(metrics['n_test']) + " pares de prueba"
+            )
+
+        else:
+            if st.button("← Volver a mis vacantes sugeridas"):
+                st.session_state.view = "list"
+                st.rerun()
+
+            vac_row = vacantes[vacantes.vacante_id == st.session_state.selected_vacancy].iloc[0]
+            req_skills = json.loads(vac_row["habilidades_requeridas"])
+            result = explain_pair(
+                cand_skills, req_skills, model, taxonomy,
+                cand_profile=(cand_row["carrera"], int(cand_row["anio_graduacion"])),
+                req_profile=(vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"])),
+            )
+
+            main_col, side_col = st.columns([2, 1])
+
+            with main_col:
+                req_tags = ""
+                for item in result["desglose_por_habilidad"]:
+                    tag_bg = "#dcfce7" if item["cubierta"] else "#fef3c7"
+                    tag_color = "#166534" if item["cubierta"] else "#92400e"
+                    req_tags += ('<span class="tb-req-tag" style="background:' + tag_bg + '; color:' + tag_color + ';">'
+                                 + item["habilidad"] + '</span>')
+
+                carrera_ok_txt = ("✅ Carrera: " + vac_row['carrera_requerida']) if result["carrera_ok"] else \
+                    ("⚠️ Buscan: " + vac_row['carrera_requerida'] + " · tu carrera: " + cand_row['carrera'])
+                grad_ok_txt = ("✅ Graduación: " + str(vac_row['anio_graduacion_buscado'])) if result["graduacion_ok"] else \
+                    ("⚠️ Buscan graduados en " + str(vac_row['anio_graduacion_buscado']) + " · tú te gradúas en " + str(cand_row['anio_graduacion']))
+                carrera_color = "#dcfce7" if result["carrera_ok"] else "#fef3c7"
+                carrera_text_color = "#166534" if result["carrera_ok"] else "#92400e"
+                grad_color = "#dcfce7" if result["graduacion_ok"] else "#fef3c7"
+                grad_text_color = "#166534" if result["graduacion_ok"] else "#92400e"
+
+                header_html = '<div class="tb-card">'
+                header_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">COMPATIBILIDAD CALCULADA POR IA</div>'
+                header_html += '<div style="font-size:22px; font-weight:800; color:#111827; margin-top:4px;">' + vac_row['titulo'] + ' · ' + vac_row['empresa'] + '</div>'
+                header_html += '<div style="color:#6b7280; font-size:13px; margin-bottom:12px;">'
+                header_html += vac_row['sector'] + ' · ' + vac_row['nivel'] + ' · Vacante ' + vac_row['vacante_id']
+                header_html += ' · Experiencia mínima: ' + str(vac_row['experiencia_min_meses']) + ' meses</div>'
+                header_html += '<div style="margin-bottom:12px;">'
+                header_html += '<span class="tb-req-tag" style="background:' + carrera_color + '; color:' + carrera_text_color + ';">' + carrera_ok_txt + '</span>'
+                header_html += '<span class="tb-req-tag" style="background:' + grad_color + '; color:' + grad_text_color + ';">' + grad_ok_txt + '</span>'
+                header_html += '</div>'
+                header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas</div>'
+                header_html += '<div>' + req_tags + '</div></div>'
+                st.markdown(header_html, unsafe_allow_html=True)
+
+                render_match_body(result)
+
+            with side_col:
+                initials = DEMO_CANDIDATE_ID[-2:]
+                profile_html = '<div class="tb-card">'
+                profile_html += '<div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">'
+                profile_html += '<div class="tb-avatar" style="background:#0f172a;">' + initials + '</div>'
+                profile_html += '<div><div style="font-weight:700;">' + DEMO_CANDIDATE_ID + '</div>'
+                profile_html += '<div style="font-size:12px; color:#6b7280;">' + cand_row['carrera'] + '</div></div></div>'
+                profile_html += '<div class="tb-stat-row"><span>Vacantes analizadas</span><span class="tb-stat-value">' + str(len(vacantes)) + '</span></div>'
+                profile_html += '<div class="tb-stat-row"><span>Mejor compatibilidad</span><span class="tb-stat-value">' + f"{top5.iloc[0]['score']*100:.0f}" + '%</span></div>'
+                profile_html += '<div class="tb-stat-row"><span>Habilidades registradas</span><span class="tb-stat-value">' + str(len(cand_skills)) + '</span></div>'
+                profile_html += '</div>'
+                st.markdown(profile_html, unsafe_allow_html=True)
+
+                rec_cards = ""
+                for i, rec in enumerate(result["recomendaciones"]):
+                    rec_cards += '<div class="tb-rec-card"><div class="tb-rec-num">' + str(i + 1) + '</div><div style="font-size:14px;">' + rec + '</div></div>'
+
+                rec_html = '<div class="tb-card">'
+                rec_html += '<div style="font-weight:700; font-size:15px; margin-bottom:12px;">Recomendaciones personalizadas</div>'
+                rec_html += rec_cards
+                rec_html += '<div class="tb-apply-btn">Postularme a esta vacante</div>'
+                rec_html += '</div>'
+                st.markdown(rec_html, unsafe_allow_html=True)
+
+    with tab_eventos:
+        card_html = '<div class="tb-card">'
+        card_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">PRÓXIMAMENTE</div>'
+        card_html += '<div style="font-size:20px; font-weight:800; color:#111827; margin-top:4px;">📅 Ferias de empleo y eventos</div>'
+        card_html += '<div style="color:#374151; font-size:13px; margin-top:10px; line-height:1.6;">Calendario de ferias de empleo y ruedas de prácticas cerca de ti, con empresas participantes, fecha, modalidad (presencial/virtual) y recordatorios automáticos.</div>'
+        card_html += '</div>'
+        st.markdown(card_html, unsafe_allow_html=True)
+        st.markdown(
+            '<div class="tb-card" style="background:#eef2ff; text-align:center;">'
+            '<span style="color:#3730a3; font-size:13px; font-weight:700;">🚧 Vista ilustrativa, sin datos ni funcionalidad real todavía</span>'
+            '</div>',
+            unsafe_allow_html=True,
         )
 
-    else:
-        if st.button("← Volver a mis vacantes sugeridas"):
-            st.session_state.view = "list"
-            st.rerun()
-
-        vac_row = vacantes[vacantes.vacante_id == st.session_state.selected_vacancy].iloc[0]
-        req_skills = json.loads(vac_row["habilidades_requeridas"])
-        result = explain_pair(
-            cand_skills, req_skills, model, taxonomy,
-            cand_profile=(cand_row["carrera"], int(cand_row["anio_graduacion"])),
-            req_profile=(vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"])),
+    with tab_cursos:
+        card_html = '<div class="tb-card">'
+        card_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">PRÓXIMAMENTE</div>'
+        card_html += '<div style="font-size:20px; font-weight:800; color:#111827; margin-top:4px;">🎓 Cursos recomendados</div>'
+        card_html += '<div style="color:#374151; font-size:13px; margin-top:10px; line-height:1.6;">Cursos sugeridos según tus brechas de habilidades detectadas en cada vacante, con enlaces a la Universidad EAN y plataformas externas (Coursera, freeCodeCamp, etc.).</div>'
+        card_html += '</div>'
+        st.markdown(card_html, unsafe_allow_html=True)
+        st.markdown(
+            '<div class="tb-card" style="background:#eef2ff; text-align:center;">'
+            '<span style="color:#3730a3; font-size:13px; font-weight:700;">🚧 Vista ilustrativa, sin datos ni funcionalidad real todavía</span>'
+            '</div>',
+            unsafe_allow_html=True,
         )
-
-        main_col, side_col = st.columns([2, 1])
-
-        with main_col:
-            req_tags = ""
-            for item in result["desglose_por_habilidad"]:
-                tag_bg = "#dcfce7" if item["cubierta"] else "#fef3c7"
-                tag_color = "#166534" if item["cubierta"] else "#92400e"
-                req_tags += ('<span class="tb-req-tag" style="background:' + tag_bg + '; color:' + tag_color + ';">'
-                             + item["habilidad"] + '</span>')
-
-            carrera_ok_txt = ("✅ Carrera: " + vac_row['carrera_requerida']) if result["carrera_ok"] else \
-                ("⚠️ Buscan: " + vac_row['carrera_requerida'] + " · tu carrera: " + cand_row['carrera'])
-            grad_ok_txt = ("✅ Graduación: " + str(vac_row['anio_graduacion_buscado'])) if result["graduacion_ok"] else \
-                ("⚠️ Buscan graduados en " + str(vac_row['anio_graduacion_buscado']) + " · tú te gradúas en " + str(cand_row['anio_graduacion']))
-            carrera_color = "#dcfce7" if result["carrera_ok"] else "#fef3c7"
-            carrera_text_color = "#166534" if result["carrera_ok"] else "#92400e"
-            grad_color = "#dcfce7" if result["graduacion_ok"] else "#fef3c7"
-            grad_text_color = "#166534" if result["graduacion_ok"] else "#92400e"
-
-            header_html = '<div class="tb-card">'
-            header_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">COMPATIBILIDAD CALCULADA POR IA</div>'
-            header_html += '<div style="font-size:22px; font-weight:800; color:#111827; margin-top:4px;">' + vac_row['titulo'] + ' · ' + vac_row['empresa'] + '</div>'
-            header_html += '<div style="color:#6b7280; font-size:13px; margin-bottom:12px;">'
-            header_html += vac_row['sector'] + ' · ' + vac_row['nivel'] + ' · Vacante ' + vac_row['vacante_id']
-            header_html += ' · Experiencia mínima: ' + str(vac_row['experiencia_min_meses']) + ' meses</div>'
-            header_html += '<div style="margin-bottom:12px;">'
-            header_html += '<span class="tb-req-tag" style="background:' + carrera_color + '; color:' + carrera_text_color + ';">' + carrera_ok_txt + '</span>'
-            header_html += '<span class="tb-req-tag" style="background:' + grad_color + '; color:' + grad_text_color + ';">' + grad_ok_txt + '</span>'
-            header_html += '</div>'
-            header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas</div>'
-            header_html += '<div>' + req_tags + '</div></div>'
-            st.markdown(header_html, unsafe_allow_html=True)
-
-            render_match_body(result)
-
-        with side_col:
-            initials = DEMO_CANDIDATE_ID[-2:]
-            profile_html = '<div class="tb-card">'
-            profile_html += '<div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">'
-            profile_html += '<div class="tb-avatar" style="background:#0f172a;">' + initials + '</div>'
-            profile_html += '<div><div style="font-weight:700;">' + DEMO_CANDIDATE_ID + '</div>'
-            profile_html += '<div style="font-size:12px; color:#6b7280;">' + cand_row['carrera'] + '</div></div></div>'
-            profile_html += '<div class="tb-stat-row"><span>Vacantes analizadas</span><span class="tb-stat-value">' + str(len(vacantes)) + '</span></div>'
-            profile_html += '<div class="tb-stat-row"><span>Mejor compatibilidad</span><span class="tb-stat-value">' + f"{top5.iloc[0]['score']*100:.0f}" + '%</span></div>'
-            profile_html += '<div class="tb-stat-row"><span>Habilidades registradas</span><span class="tb-stat-value">' + str(len(cand_skills)) + '</span></div>'
-            profile_html += '</div>'
-            st.markdown(profile_html, unsafe_allow_html=True)
-
-            rec_cards = ""
-            for i, rec in enumerate(result["recomendaciones"]):
-                rec_cards += '<div class="tb-rec-card"><div class="tb-rec-num">' + str(i + 1) + '</div><div style="font-size:14px;">' + rec + '</div></div>'
-
-            rec_html = '<div class="tb-card">'
-            rec_html += '<div style="font-weight:700; font-size:15px; margin-bottom:12px;">Recomendaciones personalizadas</div>'
-            rec_html += rec_cards
-            rec_html += '<div class="tb-apply-btn">Postularme a esta vacante</div>'
-            rec_html += '</div>'
-            st.markdown(rec_html, unsafe_allow_html=True)
 
 # ===========================================================================
 # VISTA EMPRESA
 # ===========================================================================
-else:
-    empresa_vacs = vacantes[vacantes.empresa == DEMO_COMPANY].reset_index(drop=True)
+elif st.session_state.role == "empresa":
 
-    @st.cache_data
-    def company_vacancy_stats(_empresa):
-        rows = []
-        for _, v in empresa_vacs.iterrows():
-            ranked_c = score_all_candidates(v["habilidades_requeridas"], v["carrera_requerida"], int(v["anio_graduacion_buscado"]))
-            applied = simulate_applied(v["vacante_id"], ranked_c["score"].values)
-            n_qual = int(((ranked_c["score"] >= QUALIFIED_THRESHOLD) & applied).sum())
-            n_unqual = int(((ranked_c["score"] < QUALIFIED_THRESHOLD) & applied).sum())
-            rows.append({"vacante_id": v["vacante_id"], "n_qual": n_qual, "n_unqual": n_unqual})
-        return pd.DataFrame(rows)
+    tab_vacantes, tab_eventos, tab_comunidades = st.tabs(["Vacantes", "Eventos", "Comunidades"])
 
-    if st.session_state.company_view == "list":
-        stats = company_vacancy_stats(DEMO_COMPANY)
-        merged = empresa_vacs.merge(stats, on="vacante_id")
-        merged = merged.sort_values("n_qual", ascending=False).head(MAX_VACANTES_EMPRESA)
+    with tab_vacantes:
+        empresa_vacs = vacantes[vacantes.empresa == DEMO_COMPANY].reset_index(drop=True)
 
-        header_html = '<div class="tb-card">'
-        header_html += '<div style="font-size:24px; font-weight:800; color:#111827;">🏢 ' + DEMO_COMPANY + '</div>'
-        header_html += '<div style="color:#6b7280; font-size:14px;">' + str(len(empresa_vacs)) + ' vacantes publicadas en TalentBridge (mostrando las ' + str(len(merged)) + ' con mejor compatibilidad)</div>'
-        header_html += '</div>'
-        st.markdown(header_html, unsafe_allow_html=True)
+        @st.cache_data
+        def company_vacancy_stats(_empresa):
+            rows = []
+            for _, v in empresa_vacs.iterrows():
+                ranked_c = score_all_candidates(v["habilidades_requeridas"], v["carrera_requerida"], int(v["anio_graduacion_buscado"]))
+                applied = simulate_applied(v["vacante_id"], ranked_c["score"].values)
+                n_qual = int(((ranked_c["score"] >= QUALIFIED_THRESHOLD) & applied).sum())
+                n_unqual = int(((ranked_c["score"] < QUALIFIED_THRESHOLD) & applied).sum())
+                rows.append({"vacante_id": v["vacante_id"], "n_qual": n_qual, "n_unqual": n_unqual})
+            return pd.DataFrame(rows)
 
-        st.markdown('<div style="font-weight:700; font-size:17px; margin:6px 0 10px;">Tus vacantes publicadas</div>',
-                    unsafe_allow_html=True)
-
-        for _, v in merged.iterrows():
-            row_col1, row_col2 = st.columns([5, 1])
-            with row_col1:
-                row_html = '<div class="tb-vac-row"><div>'
-                row_html += '<div style="font-weight:700; font-size:15px;">' + v['titulo'] + '</div>'
-                row_html += '<div style="color:#6b7280; font-size:12px;">' + v['sector'] + ' · ' + v['nivel'] + ' · Vacante ' + v['vacante_id'] + '</div>'
-                row_html += '</div><div>'
-                row_html += '<span class="tb-qual-badge" style="background:#dcfce7; color:#166534; margin-right:6px;">✅ ' + str(v['n_qual']) + ' calificados</span>'
-                row_html += '<span class="tb-qual-badge" style="background:#fee2e2; color:#991b1b;">⚠ ' + str(v['n_unqual']) + ' no calificados</span>'
-                row_html += '</div></div>'
-                st.markdown(row_html, unsafe_allow_html=True)
-            with row_col2:
-                if st.button("Ver candidatos", key="cbtn_" + v['vacante_id']):
-                    st.session_state.selected_company_vacancy = v["vacante_id"]
-                    st.session_state.company_view = "detail"
-                    st.rerun()
-
-        st.caption(
-            "F1 del modelo: " + str(metrics['f1']) + " (objetivo >= 0.75) · AUC: " + str(metrics['auc'])
-            + " · Calificado = aplicante con compatibilidad >= " + f"{QUALIFIED_THRESHOLD:.0%}" + " · No calificado = aplicante por debajo de "
-            + f"{QUALIFIED_THRESHOLD:.0%}" + " (no todos los candidatos aplican a cada vacante)"
-        )
-
-    elif st.session_state.company_view == "detail":
-        if st.button("← Volver a mis vacantes publicadas"):
-            st.session_state.company_view = "list"
-            st.rerun()
-
-        vac_row = vacantes[vacantes.vacante_id == st.session_state.selected_company_vacancy].iloc[0]
-        req_skills = json.loads(vac_row["habilidades_requeridas"])
-        ranked_c = score_all_candidates(vac_row["habilidades_requeridas"], vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"]))
-        applied_mask = simulate_applied(vac_row["vacante_id"], ranked_c["score"].values)
-        aplicantes_pool_full = ranked_c[applied_mask]
-        qualified = aplicantes_pool_full[aplicantes_pool_full["score"] >= QUALIFIED_THRESHOLD]
-        unqualified = aplicantes_pool_full[aplicantes_pool_full["score"] < QUALIFIED_THRESHOLD]
-        suggested = ranked_c[ranked_c["score"] >= SUGGESTED_THRESHOLD]
-
-        req_tags = "".join('<span class="tb-req-tag">' + s + '</span>' for s in req_skills.keys())
-
-        header_html = '<div class="tb-card">'
-        header_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">VACANTE PUBLICADA</div>'
-        header_html += '<div style="font-size:22px; font-weight:800; color:#111827; margin-top:4px;">' + vac_row['titulo'] + '</div>'
-        header_html += '<div style="color:#6b7280; font-size:13px; margin-bottom:12px;">'
-        header_html += vac_row['sector'] + ' · ' + vac_row['nivel'] + ' · Vacante ' + vac_row['vacante_id']
-        header_html += ' · Carrera buscada: ' + vac_row['carrera_requerida'] + ' · Graduación: ' + str(vac_row['anio_graduacion_buscado']) + '</div>'
-        header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas</div>'
-        header_html += '<div>' + req_tags + '</div></div>'
-        st.markdown(header_html, unsafe_allow_html=True)
-
-        stat_col1, stat_col2 = st.columns(2)
-        with stat_col1:
-            st.markdown(
-                '<div class="tb-card" style="text-align:center;"><div style="font-size:13px; color:#6b7280;">Candidatos calificados</div>'
-                '<div style="font-size:32px; font-weight:800; color:#16a34a;">' + str(len(qualified)) + '</div></div>',
-                unsafe_allow_html=True)
-        with stat_col2:
-            st.markdown(
-                '<div class="tb-card" style="text-align:center;"><div style="font-size:13px; color:#6b7280;">Candidatos no calificados</div>'
-                '<div style="font-size:32px; font-weight:800; color:#991b1b;">' + str(len(unqualified)) + '</div></div>',
-                unsafe_allow_html=True)
-
-        def render_candidate_row(c, show_contact, section):
-            pct = c["score"] * 100
-            cskills = json.loads(c["habilidades"])
-            top_c_skills = sorted(cskills.items(), key=lambda x: -x[1])[:4]
-            tags = "".join('<span class="tb-tag">' + s + '</span>' for s, _ in top_c_skills)
-
-            n_btns = 2 if show_contact else 1
-            cols = st.columns([5] + [1] * n_btns)
-            with cols[0]:
-                cand_html = '<div class="tb-cand-row">'
-                cand_html += '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">'
-                cand_html += '<div style="font-weight:700; font-size:15px;">' + c['candidato_id'] + ' · ' + c['carrera'] + '</div>'
-                cand_html += '<div class="tb-vac-badge" style="background:' + color_for(pct) + ';">' + f"{pct:.0f}%" + '</div>'
-                cand_html += '</div>'
-                cand_html += '<div style="color:#6b7280; font-size:12px; margin-bottom:6px;">Semestre ' + str(c['semestre']) + ' · Graduación ' + str(c['anio_graduacion']) + ' · ' + str(c['experiencia_meses']) + ' meses de experiencia</div>'
-                cand_html += '<div>' + tags + '</div>'
-                cand_html += '</div>'
-                st.markdown(cand_html, unsafe_allow_html=True)
-            with cols[1]:
-                if st.button("Ver análisis", key="analyze_" + section + "_" + c['candidato_id'] + "_" + vac_row['vacante_id']):
-                    st.session_state.selected_company_candidate = c['candidato_id']
-                    st.session_state.company_view = "candidate_detail"
-                    st.rerun()
-            if show_contact:
-                with cols[2]:
-                    if st.button("Contactar", key="contact_" + section + "_" + c['candidato_id']):
-                        st.toast("✅ Invitación enviada a " + c['candidato_id'], icon="📩")
-
-        st.markdown('<div style="font-weight:700; font-size:17px; margin:16px 0 10px;">Candidatos sugeridos para contactar (match > ' + f"{SUGGESTED_THRESHOLD:.0%}" + ')</div>',
-                    unsafe_allow_html=True)
-        if len(suggested) == 0:
-            st.info("Todavía no hay candidatos con match superior al " + f"{SUGGESTED_THRESHOLD:.0%}" + " para esta vacante. Revisa la lista de aplicantes abajo.")
-        else:
-            for _, c in suggested.iterrows():
-                render_candidate_row(c, show_contact=True, section="suggested")
-
-        st.markdown('<div style="font-weight:700; font-size:17px; margin:20px 0 10px;">Todos los aplicantes</div>',
-                    unsafe_allow_html=True)
-        aplicantes_pool = pd.concat([qualified, unqualified]).sort_values("score", ascending=False)
-        n_total_aplicantes = len(aplicantes_pool)
-        for _, c in aplicantes_pool.head(MAX_APLICANTES_MOSTRADOS).iterrows():
-            render_candidate_row(c, show_contact=False, section="applicant")
-        if n_total_aplicantes > MAX_APLICANTES_MOSTRADOS:
-            st.caption("Mostrando " + str(MAX_APLICANTES_MOSTRADOS) + " de " + str(n_total_aplicantes) + " aplicantes totales.")
-
-    else:
-        if st.button("← Volver a la vacante"):
-            st.session_state.company_view = "detail"
-            st.rerun()
-
-        vac_row = vacantes[vacantes.vacante_id == st.session_state.selected_company_vacancy].iloc[0]
-        req_skills = json.loads(vac_row["habilidades_requeridas"])
-        c_row = candidatos[candidatos.candidato_id == st.session_state.selected_company_candidate].iloc[0]
-        c_skills = json.loads(c_row["habilidades"])
-
-        result = explain_pair(
-            c_skills, req_skills, model, taxonomy,
-            cand_profile=(c_row["carrera"], int(c_row["anio_graduacion"])),
-            req_profile=(vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"])),
-        )
-
-        main_col, side_col = st.columns([2, 1])
-
-        with main_col:
-            req_tags = ""
-            for item in result["desglose_por_habilidad"]:
-                tag_bg = "#dcfce7" if item["cubierta"] else "#fef3c7"
-                tag_color = "#166534" if item["cubierta"] else "#92400e"
-                req_tags += ('<span class="tb-req-tag" style="background:' + tag_bg + '; color:' + tag_color + ';">'
-                             + item["habilidad"] + '</span>')
+        if st.session_state.company_view == "list":
+            stats = company_vacancy_stats(DEMO_COMPANY)
+            merged = empresa_vacs.merge(stats, on="vacante_id")
+            merged = merged.sort_values("n_qual", ascending=False).head(MAX_VACANTES_EMPRESA)
 
             header_html = '<div class="tb-card">'
-            header_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">ANÁLISIS DE CANDIDATO</div>'
-            header_html += '<div style="font-size:22px; font-weight:800; color:#111827; margin-top:4px;">' + c_row['candidato_id'] + ' · ' + c_row['carrera'] + '</div>'
+            header_html += '<div style="font-size:24px; font-weight:800; color:#111827;">🏢 ' + DEMO_COMPANY + '</div>'
+            header_html += '<div style="color:#6b7280; font-size:14px;">' + str(len(empresa_vacs)) + ' vacantes publicadas en TalentBridge (mostrando las ' + str(len(merged)) + ' con mejor compatibilidad)</div>'
+            header_html += '</div>'
+            st.markdown(header_html, unsafe_allow_html=True)
+
+            st.markdown('<div style="font-weight:700; font-size:17px; margin:6px 0 10px;">Tus vacantes publicadas</div>',
+                        unsafe_allow_html=True)
+
+            for _, v in merged.iterrows():
+                row_col1, row_col2 = st.columns([5, 1])
+                with row_col1:
+                    row_html = '<div class="tb-vac-row"><div>'
+                    row_html += '<div style="font-weight:700; font-size:15px;">' + v['titulo'] + '</div>'
+                    row_html += '<div style="color:#6b7280; font-size:12px;">' + v['sector'] + ' · ' + v['nivel'] + ' · Vacante ' + v['vacante_id'] + '</div>'
+                    row_html += '</div><div>'
+                    row_html += '<span class="tb-qual-badge" style="background:#dcfce7; color:#166534; margin-right:6px;">✅ ' + str(v['n_qual']) + ' calificados</span>'
+                    row_html += '<span class="tb-qual-badge" style="background:#fee2e2; color:#991b1b;">⚠ ' + str(v['n_unqual']) + ' no calificados</span>'
+                    row_html += '</div></div>'
+                    st.markdown(row_html, unsafe_allow_html=True)
+                with row_col2:
+                    if st.button("Ver candidatos", key="cbtn_" + v['vacante_id']):
+                        st.session_state.selected_company_vacancy = v["vacante_id"]
+                        st.session_state.company_view = "detail"
+                        st.rerun()
+
+            st.caption(
+                "F1 del modelo: " + str(metrics['f1']) + " (objetivo >= 0.75) · AUC: " + str(metrics['auc'])
+                + " · Calificado = aplicante con compatibilidad >= " + f"{QUALIFIED_THRESHOLD:.0%}" + " · No calificado = aplicante por debajo de "
+                + f"{QUALIFIED_THRESHOLD:.0%}" + " (no todos los candidatos aplican a cada vacante)"
+            )
+
+        elif st.session_state.company_view == "detail":
+            if st.button("← Volver a mis vacantes publicadas"):
+                st.session_state.company_view = "list"
+                st.rerun()
+
+            vac_row = vacantes[vacantes.vacante_id == st.session_state.selected_company_vacancy].iloc[0]
+            req_skills = json.loads(vac_row["habilidades_requeridas"])
+            ranked_c = score_all_candidates(vac_row["habilidades_requeridas"], vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"]))
+            applied_mask = simulate_applied(vac_row["vacante_id"], ranked_c["score"].values)
+            aplicantes_pool_full = ranked_c[applied_mask]
+            qualified = aplicantes_pool_full[aplicantes_pool_full["score"] >= QUALIFIED_THRESHOLD]
+            unqualified = aplicantes_pool_full[aplicantes_pool_full["score"] < QUALIFIED_THRESHOLD]
+            suggested = ranked_c[ranked_c["score"] >= SUGGESTED_THRESHOLD]
+
+            req_tags = "".join('<span class="tb-req-tag">' + s + '</span>' for s in req_skills.keys())
+
+            header_html = '<div class="tb-card">'
+            header_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">VACANTE PUBLICADA</div>'
+            header_html += '<div style="font-size:22px; font-weight:800; color:#111827; margin-top:4px;">' + vac_row['titulo'] + '</div>'
             header_html += '<div style="color:#6b7280; font-size:13px; margin-bottom:12px;">'
-            header_html += 'Semestre ' + str(c_row['semestre']) + ' · Graduación ' + str(c_row['anio_graduacion']) + ' · ' + str(c_row['experiencia_meses']) + ' meses de experiencia'
-            header_html += ' · Vacante: ' + vac_row['titulo'] + '</div>'
-            header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas por la vacante</div>'
+            header_html += vac_row['sector'] + ' · ' + vac_row['nivel'] + ' · Vacante ' + vac_row['vacante_id']
+            header_html += ' · Carrera buscada: ' + vac_row['carrera_requerida'] + ' · Graduación: ' + str(vac_row['anio_graduacion_buscado']) + '</div>'
+            header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas</div>'
             header_html += '<div>' + req_tags + '</div></div>'
             st.markdown(header_html, unsafe_allow_html=True)
 
-            render_match_body(result)
+            stat_col1, stat_col2 = st.columns(2)
+            with stat_col1:
+                st.markdown(
+                    '<div class="tb-card" style="text-align:center;"><div style="font-size:13px; color:#6b7280;">Candidatos calificados</div>'
+                    '<div style="font-size:32px; font-weight:800; color:#16a34a;">' + str(len(qualified)) + '</div></div>',
+                    unsafe_allow_html=True)
+            with stat_col2:
+                st.markdown(
+                    '<div class="tb-card" style="text-align:center;"><div style="font-size:13px; color:#6b7280;">Candidatos no calificados</div>'
+                    '<div style="font-size:32px; font-weight:800; color:#991b1b;">' + str(len(unqualified)) + '</div></div>',
+                    unsafe_allow_html=True)
 
-        with side_col:
-            initials = c_row['candidato_id'][-2:]
-            profile_html = '<div class="tb-card">'
-            profile_html += '<div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">'
-            profile_html += '<div class="tb-avatar" style="background:#0f172a;">' + initials + '</div>'
-            profile_html += '<div><div style="font-weight:700;">' + c_row['candidato_id'] + '</div>'
-            profile_html += '<div style="font-size:12px; color:#6b7280;">' + c_row['carrera'] + '</div></div></div>'
-            profile_html += '<div class="tb-stat-row"><span>Habilidades registradas</span><span class="tb-stat-value">' + str(len(c_skills)) + '</span></div>'
-            profile_html += '</div>'
-            st.markdown(profile_html, unsafe_allow_html=True)
+            def render_candidate_row(c, show_contact, section):
+                pct = c["score"] * 100
+                cskills = json.loads(c["habilidades"])
+                top_c_skills = sorted(cskills.items(), key=lambda x: -x[1])[:4]
+                tags = "".join('<span class="tb-tag">' + s + '</span>' for s, _ in top_c_skills)
 
-            if st.button("📩 Contactar a " + c_row['candidato_id'], use_container_width=True):
-                st.toast("✅ Invitación enviada a " + c_row['candidato_id'], icon="📩")
+                n_btns = 2 if show_contact else 1
+                cols = st.columns([5] + [1] * n_btns)
+                with cols[0]:
+                    cand_html = '<div class="tb-cand-row">'
+                    cand_html += '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">'
+                    cand_html += '<div style="font-weight:700; font-size:15px;">' + c['candidato_id'] + ' · ' + c['carrera'] + '</div>'
+                    cand_html += '<div class="tb-vac-badge" style="background:' + color_for(pct) + ';">' + f"{pct:.0f}%" + '</div>'
+                    cand_html += '</div>'
+                    cand_html += '<div style="color:#6b7280; font-size:12px; margin-bottom:6px;">Semestre ' + str(c['semestre']) + ' · Graduación ' + str(c['anio_graduacion']) + ' · ' + str(c['experiencia_meses']) + ' meses de experiencia</div>'
+                    cand_html += '<div>' + tags + '</div>'
+                    cand_html += '</div>'
+                    st.markdown(cand_html, unsafe_allow_html=True)
+                with cols[1]:
+                    if st.button("Ver análisis", key="analyze_" + section + "_" + c['candidato_id'] + "_" + vac_row['vacante_id']):
+                        st.session_state.selected_company_candidate = c['candidato_id']
+                        st.session_state.company_view = "candidate_detail"
+                        st.rerun()
+                if show_contact:
+                    with cols[2]:
+                        if st.button("Contactar", key="contact_" + section + "_" + c['candidato_id']):
+                            st.toast("✅ Invitación enviada a " + c['candidato_id'], icon="📩")
+
+            st.markdown('<div style="font-weight:700; font-size:17px; margin:16px 0 10px;">Candidatos sugeridos para contactar (match > ' + f"{SUGGESTED_THRESHOLD:.0%}" + ')</div>',
+                        unsafe_allow_html=True)
+            if len(suggested) == 0:
+                st.info("Todavía no hay candidatos con match superior al " + f"{SUGGESTED_THRESHOLD:.0%}" + " para esta vacante. Revisa la lista de aplicantes abajo.")
+            else:
+                for _, c in suggested.iterrows():
+                    render_candidate_row(c, show_contact=True, section="suggested")
+
+            st.markdown('<div style="font-weight:700; font-size:17px; margin:20px 0 10px;">Todos los aplicantes</div>',
+                        unsafe_allow_html=True)
+            aplicantes_pool = pd.concat([qualified, unqualified]).sort_values("score", ascending=False)
+            n_total_aplicantes = len(aplicantes_pool)
+            for _, c in aplicantes_pool.head(MAX_APLICANTES_MOSTRADOS).iterrows():
+                render_candidate_row(c, show_contact=False, section="applicant")
+            if n_total_aplicantes > MAX_APLICANTES_MOSTRADOS:
+                st.caption("Mostrando " + str(MAX_APLICANTES_MOSTRADOS) + " de " + str(n_total_aplicantes) + " aplicantes totales.")
+
+        elif st.session_state.company_view == "candidate_detail":
+            if st.button("← Volver a la vacante"):
+                st.session_state.company_view = "detail"
+                st.rerun()
+
+            vac_row = vacantes[vacantes.vacante_id == st.session_state.selected_company_vacancy].iloc[0]
+            req_skills = json.loads(vac_row["habilidades_requeridas"])
+            c_row = candidatos[candidatos.candidato_id == st.session_state.selected_company_candidate].iloc[0]
+            c_skills = json.loads(c_row["habilidades"])
+
+            result = explain_pair(
+                c_skills, req_skills, model, taxonomy,
+                cand_profile=(c_row["carrera"], int(c_row["anio_graduacion"])),
+                req_profile=(vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"])),
+            )
+
+            main_col, side_col = st.columns([2, 1])
+
+            with main_col:
+                req_tags = ""
+                for item in result["desglose_por_habilidad"]:
+                    tag_bg = "#dcfce7" if item["cubierta"] else "#fef3c7"
+                    tag_color = "#166534" if item["cubierta"] else "#92400e"
+                    req_tags += ('<span class="tb-req-tag" style="background:' + tag_bg + '; color:' + tag_color + ';">'
+                                 + item["habilidad"] + '</span>')
+
+                header_html = '<div class="tb-card">'
+                header_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">ANÁLISIS DE CANDIDATO</div>'
+                header_html += '<div style="font-size:22px; font-weight:800; color:#111827; margin-top:4px;">' + c_row['candidato_id'] + ' · ' + c_row['carrera'] + '</div>'
+                header_html += '<div style="color:#6b7280; font-size:13px; margin-bottom:12px;">'
+                header_html += 'Semestre ' + str(c_row['semestre']) + ' · Graduación ' + str(c_row['anio_graduacion']) + ' · ' + str(c_row['experiencia_meses']) + ' meses de experiencia'
+                header_html += ' · Vacante: ' + vac_row['titulo'] + '</div>'
+                header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas por la vacante</div>'
+                header_html += '<div>' + req_tags + '</div></div>'
+                st.markdown(header_html, unsafe_allow_html=True)
+
+                render_match_body(result)
+
+            with side_col:
+                initials = c_row['candidato_id'][-2:]
+                profile_html = '<div class="tb-card">'
+                profile_html += '<div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">'
+                profile_html += '<div class="tb-avatar" style="background:#0f172a;">' + initials + '</div>'
+                profile_html += '<div><div style="font-weight:700;">' + c_row['candidato_id'] + '</div>'
+                profile_html += '<div style="font-size:12px; color:#6b7280;">' + c_row['carrera'] + '</div></div></div>'
+                profile_html += '<div class="tb-stat-row"><span>Habilidades registradas</span><span class="tb-stat-value">' + str(len(c_skills)) + '</span></div>'
+
+                historial = generate_work_history(c_row)
+                profile_html += '<div style="font-weight:700; font-size:13px; margin:14px 0 8px;">Historial laboral</div>'
+                if not historial:
+                    profile_html += '<div style="font-size:12px; color:#6b7280;">Sin experiencia laboral registrada.</div>'
+                else:
+                    for job in historial:
+                        profile_html += '<div style="font-size:12px; color:#374151; margin-bottom:6px;">• ' + job["cargo"] + ' — ' + job["empresa"] + ' (' + str(job["meses"]) + ' meses)</div>'
+                profile_html += '</div>'
+                st.markdown(profile_html, unsafe_allow_html=True)
+
+                if st.button("📩 Contactar a " + c_row['candidato_id'], use_container_width=True):
+                    st.toast("✅ Invitación enviada a " + c_row['candidato_id'], icon="📩")
+                with st.popover("📄 Ver hoja de vida (adjunto)", use_container_width=True):
+                    st.markdown(attachment_preview_html(c_row), unsafe_allow_html=True)
+
+    with tab_eventos:
+        card_html = '<div class="tb-card">'
+        card_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">PRÓXIMAMENTE</div>'
+        card_html += '<div style="font-size:20px; font-weight:800; color:#111827; margin-top:4px;">📅 Ferias de empleo y eventos</div>'
+        card_html += '<div style="color:#374151; font-size:13px; margin-top:10px; line-height:1.6;">Registro de tu empresa como participante en ferias de empleo y ruedas de prácticas universitarias, con panel para coordinar cupos de entrevistas y seguimiento de asistencia.</div>'
+        card_html += '</div>'
+        st.markdown(card_html, unsafe_allow_html=True)
+        st.markdown(
+            '<div class="tb-card" style="background:#eef2ff; text-align:center;">'
+            '<span style="color:#3730a3; font-size:13px; font-weight:700;">🚧 Vista ilustrativa, sin datos ni funcionalidad real todavía</span>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
+
+    with tab_comunidades:
+        card_html = '<div class="tb-card">'
+        card_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">PRÓXIMAMENTE</div>'
+        card_html += '<div style="font-size:20px; font-weight:800; color:#111827; margin-top:4px;">🌐 Comunidades de talento</div>'
+        card_html += '<div style="color:#374151; font-size:13px; margin-top:10px; line-height:1.6;">Grupos y comunidades por habilidad o sector donde tu empresa puede conectar de forma más cercana con estudiantes y egresados antes de que se abra una vacante formal.</div>'
+        card_html += '</div>'
+        st.markdown(card_html, unsafe_allow_html=True)
+        st.markdown(
+            '<div class="tb-card" style="background:#eef2ff; text-align:center;">'
+            '<span style="color:#3730a3; font-size:13px; font-weight:700;">🚧 Vista ilustrativa, sin datos ni funcionalidad real todavía</span>'
+            '</div>',
+            unsafe_allow_html=True,
+        )
