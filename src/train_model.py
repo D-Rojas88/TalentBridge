@@ -2,6 +2,13 @@
 TalentBridge - Entrenamiento del modelo de matching candidato-vacante.
 Evalúa con F1, AUC, precisión, recall y matriz de confusión, y guarda
 el modelo entrenado junto con la importancia de variables.
+
+La división train/test se hace por VACANTE (GroupShuffleSplit), no por
+par aleatorio: una misma vacante no puede aparecer parcialmente en
+entrenamiento y parcialmente en prueba. Esto evita que el modelo "vea"
+información de una vacante durante el entrenamiento y luego sea
+evaluado con esa misma vacante en el conjunto de prueba, lo cual
+haría que el desempeño reportado fuera optimista de forma artificial.
 """
 import json
 from pathlib import Path
@@ -10,7 +17,7 @@ import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import GradientBoostingClassifier
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import GroupShuffleSplit
 from sklearn.metrics import (f1_score, roc_auc_score, precision_score,
                               recall_score, confusion_matrix, classification_report)
 
@@ -29,10 +36,18 @@ def main():
     feats = build_features(pairs, taxonomy)
     X = feats[FEATURE_COLUMNS]
     y = feats["match"]
+    groups = feats["vacante_id"]  # división por vacante, no por par individual
 
-    X_train, X_test, y_train, y_test = train_test_split(
-        X, y, test_size=0.25, random_state=42, stratify=y
-    )
+    splitter = GroupShuffleSplit(n_splits=1, test_size=0.25, random_state=42)
+    train_idx, test_idx = next(splitter.split(X, y, groups=groups))
+    X_train, X_test = X.iloc[train_idx], X.iloc[test_idx]
+    y_train, y_test = y.iloc[train_idx], y.iloc[test_idx]
+
+    # Verificación explícita de que no hay fuga de datos entre conjuntos
+    train_vacantes = set(groups.iloc[train_idx])
+    test_vacantes = set(groups.iloc[test_idx])
+    overlap = train_vacantes & test_vacantes
+    assert len(overlap) == 0, f"Fuga de datos: {len(overlap)} vacantes en ambos conjuntos"
 
     model = GradientBoostingClassifier(
         n_estimators=200, max_depth=3, learning_rate=0.08, random_state=42
@@ -50,6 +65,9 @@ def main():
         "confusion_matrix": confusion_matrix(y_test, y_pred).tolist(),
         "n_train": len(X_train),
         "n_test": len(X_test),
+        "n_vacantes_train": len(train_vacantes),
+        "n_vacantes_test": len(test_vacantes),
+        "split_method": "GroupShuffleSplit por vacante_id (sin fuga de datos)",
     }
 
     print(json.dumps(metrics, indent=2))
