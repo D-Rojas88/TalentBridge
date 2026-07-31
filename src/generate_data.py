@@ -249,10 +249,8 @@ def generate_pairs(cands: pd.DataFrame, vacs: pd.DataFrame, n_pairs=N_PARES):
         # coincidencia de carrera reproduce el filtro por credenciales
         # que el proyecto busca evitar. Solo la disponibilidad (año de
         # graduación buscado) penaliza la etiqueta, con una penalización
-        # aditiva moderada para no colapsar la tasa base de match (ver
-        # historial: una versión multiplicativa anterior redujo el match
-        # al 4.5% y el F1 de la clase Match a 0.62, incumpliendo el
-        # criterio técnico).
+        # aditiva moderada para no colapsar la tasa base de match
+        
         graduacion_ok = profile_fit(cand_row["anio_graduacion"], v["anio_graduacion_buscado"])
         profile_penalty = 0.0
         if not graduacion_ok:
