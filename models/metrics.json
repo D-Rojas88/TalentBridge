@@ -1,29 +1,38 @@
 {
-  "f1": 0.8087,
-  "auc": 0.9794,
-  "precision": 0.8043,
-  "recall": 0.8132,
+  "f1": 0.8,
+  "auc": 0.9721,
+  "precision": 0.8272,
+  "recall": 0.7745,
   "confusion_matrix": [
     [
-      782,
-      36
+      734,
+      33
     ],
     [
-      34,
-      148
+      46,
+      158
     ]
   ],
-  "n_train": 3000,
-  "n_test": 1000,
+  "n_train": 3029,
+  "n_test": 971,
+  "n_vacantes_train": 90,
+  "n_vacantes_test": 30,
+  "split_method": "GroupShuffleSplit por vacante_id (sin fuga de datos)",
   "feature_importances": {
-    "overlap_weighted": 0.8208,
-    "exp_gap_meses": 0.1009,
-    "overlap_blandas": 0.0156,
-    "overlap_cloud": 0.0155,
-    "overlap_ml_ia": 0.0145,
-    "overlap_datos": 0.0131,
-    "overlap_programacion": 0.0083,
-    "coverage_ratio": 0.0073,
-    "n_missing": 0.0039
+    "overlap_weighted": 0.8216,
+    "exp_gap_meses": 0.0785,
+    "overlap_cloud_computing": 0.0201,
+    "overlap_data_science_analysis": 0.0149,
+    "carrera_ok": 0.0135,
+    "overlap_software_programming": 0.0084,
+    "overlap_working_with_people": 0.0078,
+    "graduacion_ok": 0.0077,
+    "overlap_artificial_intelligence": 0.0071,
+    "coverage_ratio": 0.0067,
+    "overlap_productivity_software": 0.0058,
+    "overlap_self_management": 0.003,
+    "overlap_innovation_creativity": 0.0027,
+    "n_missing": 0.001,
+    "overlap_web_development": 0.001
   }
 }

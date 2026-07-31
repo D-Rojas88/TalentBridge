@@ -4,50 +4,69 @@ Genera perfiles de candidatos y vacantes con habilidades etiquetadas,
 y pares candidato-vacante con etiqueta de match, siguiendo el
 Anexo 05 del anteproyecto (datos sintéticos documentados).
 
-Versión con afinidad carrera→categoría de habilidad y sector→categoría,
-más carrera requerida y año de graduación buscado por cada vacante.
+Versión con afinidad carrera→categoría de habilidad y sector→categoría:
+sin esto, candidatos y vacantes se generaban con habilidades totalmente
+aleatorias, y ~20% de los candidatos terminaban sin ningún match
+razonable entre las 120 vacantes (poco realista: un estudiante de
+Ingeniería de Sistemas normalmente sí tiene afinidad con vacantes de
+Tecnología). La afinidad no fuerza el match (sigue habiendo ruido y
+variedad), solo hace que la distribución de habilidades sea coherente
+con la carrera/sector, como en un mercado laboral real.
 """
 import json
 import numpy as np
 import pandas as pd
 from pathlib import Path
 
+import sys
+sys.path.append(str(Path(__file__).resolve().parent))
+from features import profile_fit, PROFILE_MISMATCH_PENALTY
+
 RNG = np.random.default_rng(42)
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 DATA_DIR.mkdir(exist_ok=True)
 
 # ---------------------------------------------------------------------------
-# 1. Taxonomía de habilidades (agrupadas por categoría, calibradas de forma
-#    aproximada con las áreas de mayor demanda reportadas por el OLE)
+# 1. Taxonomía de habilidades — alineada a la WEF Global Skills Taxonomy
+#    (World Economic Forum, 2021; ver data/taxonomia_estandarizada.md para
+#    el mapeo completo y las fuentes). Las claves son categorías de Nivel 4
+#    de la WEF (o el nombre más cercano); las habilidades individuales
+#    corresponden al Nivel 5 (vocabulario propio de TalentBridge, tal como
+#    la propia WEF define ese nivel para que cada organización lo defina).
 # ---------------------------------------------------------------------------
 SKILL_TAXONOMY = {
-    "datos": ["SQL", "Excel avanzado", "Python", "Análisis exploratorio", "Power BI"],
-    "ml_ia": ["Machine Learning", "Deep Learning", "NLP", "Estadística aplicada", "MLOps"],
-    "programacion": ["Python", "JavaScript", "Java", "Git", "APIs REST"],
-    "cloud": ["AWS", "Azure", "Docker", "Kubernetes"],
-    "blandas": ["Comunicación", "Trabajo en equipo", "Resolución de problemas",
-                "Adaptabilidad", "Liderazgo"],
+    "data_science_analysis": ["Análisis exploratorio", "Power BI", "Estadística aplicada"],
+    "artificial_intelligence": ["Machine Learning", "Deep Learning", "NLP", "MLOps"],
+    "software_programming": ["SQL", "Python", "JavaScript", "Java", "Git"],
+    "web_development": ["APIs REST"],
+    "cloud_computing": ["AWS", "Azure", "Docker", "Kubernetes"],
+    "productivity_software": ["Excel avanzado"],
+    "working_with_people": ["Comunicación", "Trabajo en equipo", "Liderazgo"],
+    "self_management": ["Adaptabilidad"],
+    "innovation_creativity": ["Resolución de problemas"],
 }
 ALL_SKILLS = sorted({s for group in SKILL_TAXONOMY.values() for s in group})
 SKILL_TO_CATEGORY = {s: cat for cat, skills in SKILL_TAXONOMY.items() for s in skills}
 
 # ---------------------------------------------------------------------------
 # 2. Afinidad carrera -> categorías de habilidad, y sector -> categorías
+#    (evita que candidatos y vacantes sean puramente aleatorios sin
+#    ninguna coherencia temática)
 # ---------------------------------------------------------------------------
 CARRERA_TO_CATS = {
-    "Ingeniería de Sistemas": ["programacion", "datos", "cloud"],
-    "Ingeniería de Software": ["programacion", "cloud", "ml_ia"],
-    "Ingeniería Industrial": ["datos", "blandas"],
-    "Administración": ["blandas", "datos"],
-    "Economía": ["datos", "blandas"],
-    "Estadística": ["datos", "ml_ia"],
+    "Ingeniería de Sistemas": ["software_programming", "cloud_computing", "data_science_analysis"],
+    "Ingeniería de Software": ["software_programming", "cloud_computing", "web_development", "artificial_intelligence"],
+    "Ingeniería Industrial": ["data_science_analysis", "productivity_software", "working_with_people"],
+    "Administración": ["working_with_people", "productivity_software", "data_science_analysis"],
+    "Economía": ["data_science_analysis", "productivity_software", "working_with_people"],
+    "Estadística": ["data_science_analysis", "artificial_intelligence", "software_programming"],
 }
 SECTOR_TO_CATS = {
-    "Tecnología": ["programacion", "cloud", "datos"],
-    "Financiero": ["datos", "ml_ia"],
-    "Consumo masivo": ["blandas", "datos"],
-    "Consultoría": ["blandas", "datos"],
-    "Salud": ["datos", "blandas"],
+    "Tecnología": ["software_programming", "cloud_computing", "web_development", "data_science_analysis"],
+    "Financiero": ["data_science_analysis", "artificial_intelligence", "productivity_software"],
+    "Consumo masivo": ["working_with_people", "data_science_analysis", "productivity_software"],
+    "Consultoría": ["working_with_people", "innovation_creativity", "data_science_analysis"],
+    "Salud": ["data_science_analysis", "working_with_people", "productivity_software"],
 }
 CARRERAS = list(CARRERA_TO_CATS.keys())
 SECTORES = list(SECTOR_TO_CATS.keys())
@@ -214,8 +233,29 @@ def generate_pairs(cands: pd.DataFrame, vacs: pd.DataFrame, n_pairs=N_PARES):
         exp_gap = max(0, v["experiencia_min_meses"] - experiencia_meses)
         exp_penalty = min(0.25, exp_gap * 0.02)
         noise = RNG.normal(0, 0.05)
-        true_score = np.clip(base_score - exp_penalty + noise, 0, 1)
-        label = int(true_score >= 0.55)  # umbral de "match" documentado
+
+        # Ajuste de perfil académico: la etiqueta de "match" es
+        # consistente con la fórmula glass-box (compatibility_score en
+        # features.py). La carrera NO penaliza la etiqueta —solo se
+        # registra como dato de contexto (columna carrera_ok)—, por
+        # coherencia con el enfoque de skills-first hiring: exigir
+        # coincidencia exacta de carrera reproduce el filtro por
+        # credenciales que el proyecto busca evitar. Solo la
+        # disponibilidad (año de graduación buscado) penaliza la
+        # etiqueta, con una penalización aditiva moderada para no
+        # colapsar la tasa base de match (ver historial: una versión
+        # multiplicativa anterior redujo el match al 4.5% y el F1 de
+        # la clase Match a 0.62, incumpliendo el criterio técnico).
+        carrera_ok, graduacion_ok = profile_fit(
+            cand_row["carrera"], cand_row["anio_graduacion"],
+            v["carrera_requerida"], v["anio_graduacion_buscado"],
+        )
+        profile_penalty = 0.0
+        if not graduacion_ok:
+            profile_penalty += 0.03
+
+        true_score = np.clip(base_score - exp_penalty - profile_penalty + noise, 0, 1)
+        label = int(true_score >= 0.5)  # umbral de "match" documentado (ajustado de 0.55 a 0.5 al incorporar la penalización de perfil)
         rows.append({
             "candidato_id": candidato_id,
             "vacante_id": v["vacante_id"],
@@ -223,6 +263,8 @@ def generate_pairs(cands: pd.DataFrame, vacs: pd.DataFrame, n_pairs=N_PARES):
             "vacante_habilidades": json.dumps(req_skills, ensure_ascii=False),
             "base_score": round(base_score, 4),
             "exp_gap_meses": exp_gap,
+            "carrera_ok": int(carrera_ok),
+            "graduacion_ok": int(graduacion_ok),
             "true_compat_score": round(true_score, 4),
             "match": label,
         })

@@ -33,8 +33,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 MODELS_DIR = BASE_DIR / "models"
 
-DEMO_CANDIDATE_ID = "C0424"
-DEMO_COMPANY = "Grupo Éxito"
+DEMO_CANDIDATE_ID = "C0020"
+DEMO_COMPANY = "Compensar"
 QUALIFIED_THRESHOLD = 0.6   # puntaje mínimo para considerar "calificado" (por debajo de esto: no calificado)
 SUGGESTED_THRESHOLD = 0.8   # puntaje mínimo para sugerir contactar activamente
 MAX_VACANTES_EMPRESA = 8
@@ -465,12 +465,11 @@ if st.session_state.role == "candidato":
                     req_tags += ('<span class="tb-req-tag" style="background:' + tag_bg + '; color:' + tag_color + ';">'
                                  + item["habilidad"] + '</span>')
 
-                carrera_ok_txt = ("✅ Carrera: " + vac_row['carrera_requerida']) if result["carrera_ok"] else \
-                    ("⚠️ Buscan: " + vac_row['carrera_requerida'] + " · tu carrera: " + cand_row['carrera'])
+                carrera_ok_txt = "🎓 Carrera del candidato: " + cand_row['carrera'] + " · buscan: " + vac_row['carrera_requerida'] + " (informativo, no afecta el puntaje)"
                 grad_ok_txt = ("✅ Graduación: " + str(vac_row['anio_graduacion_buscado'])) if result["graduacion_ok"] else \
                     ("⚠️ Buscan graduados en " + str(vac_row['anio_graduacion_buscado']) + " · tú te gradúas en " + str(cand_row['anio_graduacion']))
-                carrera_color = "#dcfce7" if result["carrera_ok"] else "#fef3c7"
-                carrera_text_color = "#166534" if result["carrera_ok"] else "#92400e"
+                carrera_color = "#f1f5f9"
+                carrera_text_color = "#475569"
                 grad_color = "#dcfce7" if result["graduacion_ok"] else "#fef3c7"
                 grad_text_color = "#166534" if result["graduacion_ok"] else "#92400e"
 

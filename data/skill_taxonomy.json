@@ -1,36 +1,43 @@
 {
-  "datos": [
-    "SQL",
-    "Excel avanzado",
-    "Python",
+  "data_science_analysis": [
     "Análisis exploratorio",
-    "Power BI"
+    "Power BI",
+    "Estadística aplicada"
   ],
-  "ml_ia": [
+  "artificial_intelligence": [
     "Machine Learning",
     "Deep Learning",
     "NLP",
-    "Estadística aplicada",
     "MLOps"
   ],
-  "programacion": [
+  "software_programming": [
+    "SQL",
     "Python",
     "JavaScript",
     "Java",
-    "Git",
+    "Git"
+  ],
+  "web_development": [
     "APIs REST"
   ],
-  "cloud": [
+  "cloud_computing": [
     "AWS",
     "Azure",
     "Docker",
     "Kubernetes"
   ],
-  "blandas": [
+  "productivity_software": [
+    "Excel avanzado"
+  ],
+  "working_with_people": [
     "Comunicación",
     "Trabajo en equipo",
-    "Resolución de problemas",
-    "Adaptabilidad",
     "Liderazgo"
+  ],
+  "self_management": [
+    "Adaptabilidad"
+  ],
+  "innovation_creativity": [
+    "Resolución de problemas"
   ]
 }

@@ -8,12 +8,8 @@ cada habilidad requerida, lo cual es más trazable para el usuario final
 (estudiante/empresa) que una atribución tipo SHAP, y evita la
 dependencia externa de esa librería.
 
-Además de las habilidades, evalúa el ajuste de perfil académico
-(carrera requerida y año de graduación buscado) y lo usa para modular
-el puntaje final.
-
 Salidas:
-  - Puntaje global de compatibilidad (habilidades + perfil académico)
+  - Puntaje global de compatibilidad (predicción del modelo)
   - Contribución de cada habilidad requerida al puntaje
   - Brechas de habilidades (requeridas y no cubiertas / cubiertas parcialmente)
   - Recomendaciones de mejora priorizadas por impacto potencial
@@ -37,11 +33,15 @@ GAP_THRESHOLD = 0.8  # nivel mínimo para considerar la habilidad "cubierta" (ve
 # el mismo 80%, así que el color siempre coincide con el veredicto.
 
 RECOMMENDATION_TEMPLATES = {
-    "datos": "Refuerza {skill} con el curso de Analítica de Datos de la Universidad EAN, o 'Google Data Analytics' en Coursera.",
-    "ml_ia": "Profundiza en {skill} con la línea de Inteligencia Artificial de la Universidad EAN, o el curso de Machine Learning de Andrew Ng en Coursera.",
-    "programacion": "Practica {skill} en el laboratorio de programación de la Universidad EAN, o con ejercicios guiados en freeCodeCamp.",
-    "cloud": "Obtén una certificación de fundamentos en {skill} mediante AWS Skill Builder / Microsoft Learn (gratuitos), o el curso de Cloud Computing de la Universidad EAN.",
-    "blandas": "Desarrolla {skill} en los talleres del Centro de Desarrollo Profesional de la Universidad EAN, o proyectos colaborativos estudiantiles.",
+    "data_science_analysis": "Refuerza {skill} con el curso de Analítica de Datos de la Universidad EAN, o 'Google Data Analytics' en Coursera.",
+    "artificial_intelligence": "Profundiza en {skill} con la línea de Inteligencia Artificial de la Universidad EAN, o el curso de Machine Learning de Andrew Ng en Coursera.",
+    "software_programming": "Practica {skill} en el laboratorio de programación de la Universidad EAN, o con ejercicios guiados en freeCodeCamp.",
+    "web_development": "Desarrolla {skill} con proyectos guiados en OpenClassrooms o freeCodeCamp, o el laboratorio web de la Universidad EAN.",
+    "cloud_computing": "Obtén una certificación de fundamentos en {skill} mediante AWS Skill Builder / Microsoft Learn (gratuitos), o el curso de Cloud Computing de la Universidad EAN.",
+    "productivity_software": "Refuerza {skill} con los cursos de ofimática avanzada de la Universidad EAN, o rutas guiadas en LinkedIn Learning.",
+    "working_with_people": "Desarrolla {skill} en los talleres del Centro de Desarrollo Profesional de la Universidad EAN, o proyectos colaborativos estudiantiles.",
+    "self_management": "Fortalece {skill} con los talleres de desarrollo personal de la Universidad EAN, o recursos de autogestión en Coursera.",
+    "innovation_creativity": "Practica {skill} en retos de innovación de la Universidad EAN, o cursos de pensamiento analítico en Coursera.",
 }
 
 
@@ -114,6 +114,7 @@ def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy:
         "candidato_habilidades": json.dumps(candidate_skills, ensure_ascii=False),
         "vacante_habilidades": json.dumps(required_skills, ensure_ascii=False),
         "exp_gap_meses": 0, "match": 0,
+        "carrera_ok": int(carrera_ok), "graduacion_ok": int(graduacion_ok),
     }])
     feat_df = build_features(pair_df, taxonomy)
     X = feat_df[FEATURE_COLUMNS]
