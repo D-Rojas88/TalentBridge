@@ -20,7 +20,7 @@ from pathlib import Path
 
 import sys
 sys.path.append(str(Path(__file__).resolve().parent))
-from features import profile_fit, PROFILE_MISMATCH_PENALTY
+from features import profile_fit
 
 RNG = np.random.default_rng(42)
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
@@ -71,21 +71,30 @@ SECTOR_TO_CATS = {
 CARRERAS = list(CARRERA_TO_CATS.keys())
 SECTORES = list(SECTOR_TO_CATS.keys())
 
-# Qué carreras suele buscar cada sector (para el match por carrera).
-# Se usa también "Cualquier carrera afín" con cierta probabilidad, para
-# no ser artificialmente rígidos (algunas vacantes son abiertas).
-SECTOR_TO_CARRERAS = {
-    "Tecnología": ["Ingeniería de Sistemas", "Ingeniería de Software"],
-    "Financiero": ["Economía", "Administración"],
-    "Consumo masivo": ["Administración", "Ingeniería Industrial"],
-    "Consultoría": ["Administración", "Ingeniería Industrial", "Economía"],
-    "Salud": ["Ingeniería Industrial", "Administración"],
+# Disciplina amplia a la que pertenece cada carrera — se usa SOLO como
+# dato informativo de contexto en la vacante ("perfil afín: Ingeniería"),
+# nunca como criterio de match (ver README y taxonomia_estandarizada.md,
+# sección 5: exigir coincidencia de carrera específica contradice el
+# enfoque de skills-first hiring del proyecto). Se usan disciplinas
+# amplias, no la carrera exacta, para que quede claro que es un
+# contexto orientativo y no un requisito.
+CARRERA_TO_DISCIPLINA = {
+    "Ingeniería de Sistemas": "Ingeniería y Tecnología",
+    "Ingeniería de Software": "Ingeniería y Tecnología",
+    "Ingeniería Industrial": "Ingeniería y Tecnología",
+    "Administración": "Ciencias Económicas y Administrativas",
+    "Economía": "Ciencias Económicas y Administrativas",
+    "Estadística": "Ciencias Exactas",
 }
-CARRERA_ABIERTA = "Cualquier carrera afín"
-PROB_CARRERA_ABIERTA = 0.2  # 20% de las vacantes no exigen una carrera específica
+SECTOR_TO_DISCIPLINA = {
+    "Tecnología": "Ingeniería y Tecnología",
+    "Financiero": "Ciencias Económicas y Administrativas",
+    "Consumo masivo": "Ciencias Económicas y Administrativas",
+    "Consultoría": "Ciencias Económicas y Administrativas",
+    "Salud": "Ciencias Económicas y Administrativas",
+}
 
 AÑO_BASE = 2026  # año de referencia (fecha actual del proyecto)
-GRAD_TOLERANCIA = 1  # años de diferencia tolerados entre lo buscado y el candidato
 
 # Nombres de puesto por sector (para que la vacante se vea como una
 # vacante real y no solo "sector + nivel")
@@ -153,6 +162,7 @@ def generate_candidatos(n=N_CANDIDATOS):
         rows.append({
             "candidato_id": f"C{i:04d}",
             "carrera": carrera,
+            "disciplina": CARRERA_TO_DISCIPLINA[carrera],
             "semestre": semestre,
             "anio_graduacion": anio_graduacion,
             "experiencia_meses": int(RNG.integers(0, 24)),
@@ -168,10 +178,7 @@ def generate_vacantes(n=N_VACANTES):
         empresa = RNG.choice(EMPRESAS_POR_SECTOR[sector])
         titulo = RNG.choice(ROLE_TITLES[sector])
         req_skills = sample_skill_set(4, 8, SECTOR_TO_CATS[sector])
-        if RNG.random() < PROB_CARRERA_ABIERTA:
-            carrera_requerida = CARRERA_ABIERTA
-        else:
-            carrera_requerida = RNG.choice(SECTOR_TO_CARRERAS[sector])
+        disciplina_afin = SECTOR_TO_DISCIPLINA[sector]
         anio_graduacion_buscado = int(RNG.choice([AÑO_BASE, AÑO_BASE + 1, AÑO_BASE + 2, AÑO_BASE + 3]))
         rows.append({
             "vacante_id": f"V{i:04d}",
@@ -180,7 +187,7 @@ def generate_vacantes(n=N_VACANTES):
             "sector": sector,
             "nivel": RNG.choice(["Práctica", "Trainee", "Primer empleo"]),
             "experiencia_min_meses": int(RNG.integers(0, 12)),
-            "carrera_requerida": carrera_requerida,
+            "disciplina_afin": disciplina_afin,
             "anio_graduacion_buscado": anio_graduacion_buscado,
             "habilidades_requeridas": json.dumps(req_skills, ensure_ascii=False),
         })
@@ -234,22 +241,19 @@ def generate_pairs(cands: pd.DataFrame, vacs: pd.DataFrame, n_pairs=N_PARES):
         exp_penalty = min(0.25, exp_gap * 0.02)
         noise = RNG.normal(0, 0.05)
 
-        # Ajuste de perfil académico: la etiqueta de "match" es
-        # consistente con la fórmula glass-box (compatibility_score en
-        # features.py). La carrera NO penaliza la etiqueta —solo se
-        # registra como dato de contexto (columna carrera_ok)—, por
-        # coherencia con el enfoque de skills-first hiring: exigir
-        # coincidencia exacta de carrera reproduce el filtro por
-        # credenciales que el proyecto busca evitar. Solo la
-        # disponibilidad (año de graduación buscado) penaliza la
-        # etiqueta, con una penalización aditiva moderada para no
-        # colapsar la tasa base de match (ver historial: una versión
-        # multiplicativa anterior redujo el match al 4.5% y el F1 de
-        # la clase Match a 0.62, incumpliendo el criterio técnico).
-        carrera_ok, graduacion_ok = profile_fit(
-            cand_row["carrera"], cand_row["anio_graduacion"],
-            v["carrera_requerida"], v["anio_graduacion_buscado"],
-        )
+        # Ajuste de disponibilidad: la etiqueta de "match" es consistente
+        # con la fórmula glass-box (compatibility_score en features.py).
+        # La carrera NO participa en esta lógica en absoluto — es dato
+        # informativo de contexto (columnas disciplina/disciplina_afin),
+        # por coherencia con el enfoque de skills-first hiring: exigir
+        # coincidencia de carrera reproduce el filtro por credenciales
+        # que el proyecto busca evitar. Solo la disponibilidad (año de
+        # graduación buscado) penaliza la etiqueta, con una penalización
+        # aditiva moderada para no colapsar la tasa base de match (ver
+        # historial: una versión multiplicativa anterior redujo el match
+        # al 4.5% y el F1 de la clase Match a 0.62, incumpliendo el
+        # criterio técnico).
+        graduacion_ok = profile_fit(cand_row["anio_graduacion"], v["anio_graduacion_buscado"])
         profile_penalty = 0.0
         if not graduacion_ok:
             profile_penalty += 0.03
@@ -263,7 +267,6 @@ def generate_pairs(cands: pd.DataFrame, vacs: pd.DataFrame, n_pairs=N_PARES):
             "vacante_habilidades": json.dumps(req_skills, ensure_ascii=False),
             "base_score": round(base_score, 4),
             "exp_gap_meses": exp_gap,
-            "carrera_ok": int(carrera_ok),
             "graduacion_ok": int(graduacion_ok),
             "true_compat_score": round(true_score, 4),
             "match": label,

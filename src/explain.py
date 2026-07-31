@@ -18,6 +18,7 @@ import json
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pandas as pd
 
 from features import build_features, load_taxonomy, skill_category_map, compatibility_score, profile_fit, FEATURE_COLUMNS
@@ -46,11 +47,13 @@ RECOMMENDATION_TEMPLATES = {
 
 
 def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy: dict,
-                  cand_profile: tuple = None, req_profile: tuple = None):
-    """cand_profile: (carrera, anio_graduacion) del candidato.
-    req_profile: (carrera_requerida, anio_graduacion_buscado) de la vacante.
-    Si no se dan, se asume que el perfil académico sí encaja (compatibilidad
-    solo por habilidades) — útil para pruebas rápidas."""
+                  cand_anio_graduacion: int = None, req_anio_graduacion: int = None):
+    """cand_anio_graduacion / req_anio_graduacion: año de graduación del
+    candidato y el que busca la vacante. Si no se dan, se asume que la
+    disponibilidad encaja (compatibilidad solo por habilidades) — útil
+    para pruebas rápidas. La carrera NO participa en este cálculo: es
+    dato de contexto informativo que se muestra aparte en la interfaz,
+    no un criterio de ajuste de perfil (ver features.py, profile_fit)."""
     cat_map = skill_category_map(taxonomy)
     total_w = sum(required_skills.values()) or 1e-9
 
@@ -91,22 +94,22 @@ def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy:
     if not recommendations:
         recommendations.append("El perfil cubre todas las habilidades requeridas; mantener actualización continua.")
 
-    # Ajuste de perfil académico (carrera + año de graduación)
-    if cand_profile is not None and req_profile is not None:
-        carrera_ok, graduacion_ok = profile_fit(cand_profile[0], cand_profile[1], req_profile[0], req_profile[1])
+    # Ajuste de disponibilidad (año de graduación)
+    if cand_anio_graduacion is not None and req_anio_graduacion is not None:
+        graduacion_ok = profile_fit(cand_anio_graduacion, req_anio_graduacion)
     else:
-        carrera_ok, graduacion_ok = True, True
+        graduacion_ok = True
 
     # Puntaje de habilidades: promedio ponderado menos penalización
-    # explícita por ausencia total, modulado por el ajuste de perfil
-    # académico (ver compatibility_score). Es el mismo cálculo usado
-    # para ordenar la lista de vacantes sugeridas, así que nunca se
-    # contradice entre pantallas.
+    # explícita por ausencia total, modulado por disponibilidad (ver
+    # compatibility_score). Es el mismo cálculo usado para ordenar la
+    # lista de vacantes sugeridas, así que nunca se contradice entre
+    # pantallas.
     puntaje_habilidades, puntaje_bruto, penalizacion = compatibility_score(
-        candidate_skills, required_skills, profile_ok=(carrera_ok, graduacion_ok)
+        candidate_skills, required_skills, graduacion_ok=graduacion_ok
     )
 
-    # Predicción del modelo entrenado (clasificador), como validación
+    # Predicción del modelo entrenado (regresor), como validación
     # adicional (usada para el criterio técnico F1 >= 0.75), pero no
     # como el número principal que ve el usuario.
     pair_df = pd.DataFrame([{
@@ -114,12 +117,16 @@ def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy:
         "candidato_habilidades": json.dumps(candidate_skills, ensure_ascii=False),
         "vacante_habilidades": json.dumps(required_skills, ensure_ascii=False),
         "exp_gap_meses": 0, "match": 0,
-        "carrera_ok": int(carrera_ok), "graduacion_ok": int(graduacion_ok),
+        "graduacion_ok": int(graduacion_ok),
     }])
     feat_df = build_features(pair_df, taxonomy)
     X = feat_df[FEATURE_COLUMNS]
-    proba = model.predict_proba(X)[0, 1]
-    prediccion = "Match" if proba >= 0.5 else "No match"
+    # Modelo de REGRESIÓN: predict() da directamente el puntaje continuo
+    # estimado (0-1), no una probabilidad de clase. Se deriva la
+    # clasificación Match/No-match con el mismo umbral (0.5) usado para
+    # generar la etiqueta en generate_data.py.
+    puntaje_modelo = float(np.clip(model.predict(X)[0], 0, 1))
+    prediccion = "Match" if puntaje_modelo >= 0.5 else "No match"
 
     # Brecha crítica: habilidad requerida donde el candidato tiene nivel
     # 0 (ausencia total, no solo "desarrollo insuficiente"). Aunque el
@@ -132,10 +139,10 @@ def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy:
         "puntaje_compatibilidad": round(float(puntaje_habilidades), 4),
         "puntaje_bruto": round(float(puntaje_bruto), 4),
         "penalizacion_aplicada": round(float(penalizacion), 4),
-        "carrera_ok": carrera_ok,
         "graduacion_ok": graduacion_ok,
         "prediccion_modelo": prediccion,
-        "confianza_modelo": round(float(proba if prediccion == "Match" else 1 - proba), 4),
+        "puntaje_modelo": round(puntaje_modelo, 4),
+        "confianza_modelo": round(puntaje_modelo if prediccion == "Match" else 1 - puntaje_modelo, 4),
         "brechas_criticas": brechas_criticas,
         "desglose_por_habilidad": breakdown,
         "brechas": gaps,

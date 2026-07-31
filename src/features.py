@@ -44,18 +44,18 @@ PROFILE_MISMATCH_PENALTY = 0.05  # penalización multiplicativa por cada criteri
 # predicción del modelo divergieran demasiado en el orden de los pares)
 
 
-def profile_fit(cand_carrera: str, cand_anio_graduacion: int, req_carrera: str, req_anio_graduacion: int, tolerancia_anios: int = 0):
-    """Evalúa si el candidato encaja en el perfil académico buscado:
-    (a) la carrera coincide, o la vacante acepta cualquier carrera afín;
-    (b) el año de graduación coincide exactamente con el que busca la
-    vacante (sin tolerancia, por decisión explícita del anteproyecto).
-    Devuelve (carrera_ok, graduacion_ok)."""
-    carrera_ok = (req_carrera == "Cualquier carrera afín") or (cand_carrera == req_carrera)
-    graduacion_ok = abs(cand_anio_graduacion - req_anio_graduacion) <= tolerancia_anios
-    return carrera_ok, graduacion_ok
+def profile_fit(cand_anio_graduacion: int, req_anio_graduacion: int, tolerancia_anios: int = 0) -> bool:
+    """Evalúa disponibilidad: si el año de graduación del candidato
+    coincide exactamente con el que busca la vacante (sin tolerancia,
+    por decisión explícita del anteproyecto). La carrera NO forma parte
+    de esta función — es dato de contexto informativo (`disciplina` en
+    candidatos.csv, `disciplina_afin` en vacantes.csv), no un criterio
+    de ajuste de perfil, por coherencia con el enfoque de skills-first
+    hiring del proyecto. Devuelve graduacion_ok (bool)."""
+    return abs(cand_anio_graduacion - req_anio_graduacion) <= tolerancia_anios
 
 
-def compatibility_score(cand_skills: dict, req_skills: dict, profile_ok: tuple = (True, True)):
+def compatibility_score(cand_skills: dict, req_skills: dict, graduacion_ok: bool = True):
     """Puntaje de compatibilidad final: promedio ponderado de
     habilidades, menos penalización por ausencia total, modulado
     además por disponibilidad (año de graduación buscado). La carrera
@@ -78,7 +78,6 @@ def compatibility_score(cand_skills: dict, req_skills: dict, profile_ok: tuple =
     )
     skills_score = max(0.0, raw - penalty)
 
-    _carrera_ok, graduacion_ok = profile_ok  # carrera_ok se ignora a propósito (ver docstring)
     profile_multiplier = 1.0
     if not graduacion_ok:
         profile_multiplier -= PROFILE_MISMATCH_PENALTY
@@ -87,13 +86,12 @@ def compatibility_score(cand_skills: dict, req_skills: dict, profile_ok: tuple =
 
 
 def build_features(pairs: pd.DataFrame, taxonomy: dict, candidatos: pd.DataFrame = None, vacantes: pd.DataFrame = None) -> pd.DataFrame:
-    """Si se proveen `candidatos` y `vacantes`, se agregan dos features
-    adicionales (carrera_ok, graduacion_ok) que reflejan el ajuste de
-    perfil académico — la misma señal que usa la fórmula glass-box
-    (compatibility_score). Sin esto, el modelo nunca "veía" el perfil
-    académico y por lo tanto no podía coincidir con el puntaje que el
-    usuario observa en la interfaz (hallazgo de la revisión con el
-    director: baja correlación entre el modelo y la fórmula visible)."""
+    """Si se proveen `candidatos` y `vacantes`, se agrega la feature
+    `graduacion_ok` (disponibilidad) — la misma señal que usa la
+    fórmula glass-box (compatibility_score). La carrera NO se calcula
+    aquí ni es feature del modelo: es dato informativo de contexto
+    (columnas `disciplina`/`disciplina_afin`), no criterio de match,
+    por coherencia con el enfoque de skills-first hiring del proyecto."""
     cat_map = skill_category_map(taxonomy)
     cand_lookup = candidatos.set_index("candidato_id") if candidatos is not None else None
     vac_lookup = vacantes.set_index("vacante_id") if vacantes is not None else None
@@ -123,16 +121,14 @@ def build_features(pairs: pd.DataFrame, taxonomy: dict, candidatos: pd.DataFrame
             cat_scores[f"overlap_{cat}"] = num / w_sum if w_sum else 0.0
 
         profile_feats = {}
-        if "carrera_ok" in row.index and pd.notna(row.get("carrera_ok")):
-            profile_feats = {"carrera_ok": int(row["carrera_ok"]), "graduacion_ok": int(row["graduacion_ok"])}
+        if "graduacion_ok" in row.index and pd.notna(row.get("graduacion_ok")):
+            profile_feats = {"graduacion_ok": int(row["graduacion_ok"])}
         elif cand_lookup is not None and vac_lookup is not None:
             c_row = cand_lookup.loc[row["candidato_id"]]
             v_row = vac_lookup.loc[row["vacante_id"]]
-            carrera_ok, graduacion_ok = profile_fit(
-                c_row["carrera"], c_row["anio_graduacion"],
-                v_row["carrera_requerida"], v_row["anio_graduacion_buscado"],
-            )
-            profile_feats = {"carrera_ok": int(carrera_ok), "graduacion_ok": int(graduacion_ok)}
+            graduacion_ok = profile_fit(c_row["anio_graduacion"], v_row["anio_graduacion_buscado"])
+            profile_feats = {"graduacion_ok": int(graduacion_ok)}
+
 
         feats.append({
             "candidato_id": row["candidato_id"],
@@ -155,4 +151,10 @@ FEATURE_COLUMNS = [
 ]
 # Nota de diseño: carrera_ok NO se incluye como variable del modelo.
 # No es una omisión por descuido: es una decisión metodológica explícita,
-# consistente con el enfoque de skills-first hiring del proyecto. 
+# consistente con el enfoque de skills-first hiring del proyecto. Se
+# consideró incluirla "para demostrar empíricamente que no importa",
+# pero esa evidencia sería circular — la etiqueta de entrenamiento ya
+# no depende de la carrera (ver generate_data.py), así que el modelo
+# necesariamente la mostraría como irrelevante, sin que eso constituya
+# validación independiente. graduacion_ok sí se mantiene porque sí
+# afecta la etiqueta (representa disponibilidad, no una credencial).

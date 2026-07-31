@@ -1,10 +1,16 @@
 """
 TalentBridge - Evaluación de RANKING (no solo clasificación)
 
- Este script mide
+Feedback del director: las métricas de train_model.py (F1, AUC, precisión,
+recall) evalúan clasificación binaria de pares candidato-vacante, pero
+TalentBridge funciona como un sistema de RECOMENDACIÓN Y ORDENAMIENTO
+(se muestran los "top 5" candidatos o vacantes). Un modelo puede tener
+buen F1 y aun así ordenar mal dentro de cada lista. Este script mide
 específicamente esa capacidad de ranking, agrupando por vacante (cada
 vacante = una "consulta" de búsqueda, cada candidato en el grupo = un
-resultado a ordenar).Usa exactamente el mismo split (GroupShuffleSplit, random_state=42) que
+resultado a ordenar).
+
+Usa exactamente el mismo split (GroupShuffleSplit, random_state=42) que
 train_model.py, para evaluar sobre las mismas 30 vacantes de prueba
 nunca vistas en entrenamiento — resultados comparables y reproducibles.
 """
@@ -80,7 +86,7 @@ def main():
 
     test_feats = feats.iloc[test_idx].copy()
     X_test = test_feats[FEATURE_COLUMNS]
-    test_feats["score_modelo"] = model.predict_proba(X_test)[:, 1]
+    test_feats["score_modelo"] = np.clip(model.predict(X_test), 0, 1)
 
     all_metrics = []
     for vacante_id, group in test_feats.groupby("vacante_id"):

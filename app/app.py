@@ -34,7 +34,7 @@ DATA_DIR = BASE_DIR / "data"
 MODELS_DIR = BASE_DIR / "models"
 
 DEMO_CANDIDATE_ID = "C0020"
-DEMO_COMPANY = "Compensar"
+DEMO_COMPANY = "Nutresa"
 QUALIFIED_THRESHOLD = 0.6   # puntaje mínimo para considerar "calificado" (por debajo de esto: no calificado)
 SUGGESTED_THRESHOLD = 0.8   # puntaje mínimo para sugerir contactar activamente
 MAX_VACANTES_EMPRESA = 8
@@ -306,9 +306,9 @@ def render_match_body(result):
     explain_html += radar_svg
     explain_html += '<div class="tb-explain-box">' + explain_text + '</div>'
     explain_html += '<div class="tb-model-badge" style="background:' + model_color + '; color:' + model_text_color + ';">'
-    conf_pct = min(result['confianza_modelo'] * 100, 99.9)
+    puntaje_pct = min(result['puntaje_modelo'] * 100, 99.9)
     clasificacion = "Candidato viable" if result["prediccion_modelo"] == "Match" else "Candidato no viable"
-    explain_html += 'Clasificación técnica del modelo de IA: ' + clasificacion + ' (confianza ' + f"{conf_pct:.1f}" + '%)'
+    explain_html += 'Estimación del modelo de IA (regresión): ' + clasificacion + ' — puntaje ' + f"{puntaje_pct:.1f}" + '%'
     explain_html += '</div></div>'
     st.markdown(explain_html, unsafe_allow_html=True)
 
@@ -326,13 +326,13 @@ def render_match_body(result):
 
 
 @st.cache_data
-def score_all_vacancies(cand_skills_json, cand_carrera, cand_anio_grad):
+def score_all_vacancies(cand_skills_json, cand_anio_grad):
     cand_skills_local = json.loads(cand_skills_json)
     scores = []
     for _, v in vacantes.iterrows():
         req = json.loads(v.habilidades_requeridas)
-        profile_ok = profile_fit(cand_carrera, cand_anio_grad, v["carrera_requerida"], v["anio_graduacion_buscado"])
-        final_score, _, _ = compatibility_score(cand_skills_local, req, profile_ok=profile_ok)
+        graduacion_ok = profile_fit(cand_anio_grad, v["anio_graduacion_buscado"])
+        final_score, _, _ = compatibility_score(cand_skills_local, req, graduacion_ok=graduacion_ok)
         scores.append(final_score)
     out = vacantes.copy()
     out["score"] = scores
@@ -340,13 +340,13 @@ def score_all_vacancies(cand_skills_json, cand_carrera, cand_anio_grad):
 
 
 @st.cache_data
-def score_all_candidates(req_skills_json, req_carrera, req_anio_grad):
+def score_all_candidates(req_skills_json, req_anio_grad):
     req_skills = json.loads(req_skills_json)
     scores = []
     for _, c in candidatos.iterrows():
         cskills = json.loads(c.habilidades)
-        profile_ok = profile_fit(c["carrera"], c["anio_graduacion"], req_carrera, req_anio_grad)
-        final_score, _, _ = compatibility_score(cskills, req_skills, profile_ok=profile_ok)
+        graduacion_ok = profile_fit(c["anio_graduacion"], req_anio_grad)
+        final_score, _, _ = compatibility_score(cskills, req_skills, graduacion_ok=graduacion_ok)
         scores.append(final_score)
     out = candidatos.copy()
     out["score"] = scores
@@ -399,7 +399,7 @@ if st.session_state.role == "candidato":
 
     with tab_vacantes:
 
-        ranked = score_all_vacancies(cand_row["habilidades"], cand_row["carrera"], int(cand_row["anio_graduacion"]))
+        ranked = score_all_vacancies(cand_row["habilidades"], int(cand_row["anio_graduacion"]))
         top5 = ranked.head(5)
 
         if (st.session_state.selected_vacancy is None
@@ -451,8 +451,8 @@ if st.session_state.role == "candidato":
             req_skills = json.loads(vac_row["habilidades_requeridas"])
             result = explain_pair(
                 cand_skills, req_skills, model, taxonomy,
-                cand_profile=(cand_row["carrera"], int(cand_row["anio_graduacion"])),
-                req_profile=(vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"])),
+                cand_anio_graduacion=int(cand_row["anio_graduacion"]),
+                req_anio_graduacion=int(vac_row["anio_graduacion_buscado"]),
             )
 
             main_col, side_col = st.columns([2, 1])
@@ -465,7 +465,7 @@ if st.session_state.role == "candidato":
                     req_tags += ('<span class="tb-req-tag" style="background:' + tag_bg + '; color:' + tag_color + ';">'
                                  + item["habilidad"] + '</span>')
 
-                carrera_ok_txt = "🎓 Carrera del candidato: " + cand_row['carrera'] + " · buscan: " + vac_row['carrera_requerida'] + " (informativo, no afecta el puntaje)"
+                disciplina_info_txt = "🎓 Disciplina del candidato: " + cand_row['disciplina'] + " (" + cand_row['carrera'] + ") · perfil afín de la vacante: " + vac_row['disciplina_afin'] + " (informativo, no afecta el puntaje)"
                 grad_ok_txt = ("✅ Graduación: " + str(vac_row['anio_graduacion_buscado'])) if result["graduacion_ok"] else \
                     ("⚠️ Buscan graduados en " + str(vac_row['anio_graduacion_buscado']) + " · tú te gradúas en " + str(cand_row['anio_graduacion']))
                 carrera_color = "#f1f5f9"
@@ -480,7 +480,7 @@ if st.session_state.role == "candidato":
                 header_html += vac_row['sector'] + ' · ' + vac_row['nivel'] + ' · Vacante ' + vac_row['vacante_id']
                 header_html += ' · Experiencia mínima: ' + str(vac_row['experiencia_min_meses']) + ' meses</div>'
                 header_html += '<div style="margin-bottom:12px;">'
-                header_html += '<span class="tb-req-tag" style="background:' + carrera_color + '; color:' + carrera_text_color + ';">' + carrera_ok_txt + '</span>'
+                header_html += '<span class="tb-req-tag" style="background:' + carrera_color + '; color:' + carrera_text_color + ';">' + disciplina_info_txt + '</span>'
                 header_html += '<span class="tb-req-tag" style="background:' + grad_color + '; color:' + grad_text_color + ';">' + grad_ok_txt + '</span>'
                 header_html += '</div>'
                 header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas</div>'
@@ -555,7 +555,7 @@ elif st.session_state.role == "empresa":
         def company_vacancy_stats(_empresa):
             rows = []
             for _, v in empresa_vacs.iterrows():
-                ranked_c = score_all_candidates(v["habilidades_requeridas"], v["carrera_requerida"], int(v["anio_graduacion_buscado"]))
+                ranked_c = score_all_candidates(v["habilidades_requeridas"], int(v["anio_graduacion_buscado"]))
                 applied = simulate_applied(v["vacante_id"], ranked_c["score"].values)
                 n_qual = int(((ranked_c["score"] >= QUALIFIED_THRESHOLD) & applied).sum())
                 n_unqual = int(((ranked_c["score"] < QUALIFIED_THRESHOLD) & applied).sum())
@@ -606,7 +606,7 @@ elif st.session_state.role == "empresa":
 
             vac_row = vacantes[vacantes.vacante_id == st.session_state.selected_company_vacancy].iloc[0]
             req_skills = json.loads(vac_row["habilidades_requeridas"])
-            ranked_c = score_all_candidates(vac_row["habilidades_requeridas"], vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"]))
+            ranked_c = score_all_candidates(vac_row["habilidades_requeridas"], int(vac_row["anio_graduacion_buscado"]))
             applied_mask = simulate_applied(vac_row["vacante_id"], ranked_c["score"].values)
             aplicantes_pool_full = ranked_c[applied_mask]
             qualified = aplicantes_pool_full[aplicantes_pool_full["score"] >= QUALIFIED_THRESHOLD]
@@ -620,7 +620,7 @@ elif st.session_state.role == "empresa":
             header_html += '<div style="font-size:22px; font-weight:800; color:#111827; margin-top:4px;">' + vac_row['titulo'] + '</div>'
             header_html += '<div style="color:#6b7280; font-size:13px; margin-bottom:12px;">'
             header_html += vac_row['sector'] + ' · ' + vac_row['nivel'] + ' · Vacante ' + vac_row['vacante_id']
-            header_html += ' · Carrera buscada: ' + vac_row['carrera_requerida'] + ' · Graduación: ' + str(vac_row['anio_graduacion_buscado']) + '</div>'
+            header_html += ' · Perfil afín: ' + vac_row['disciplina_afin'] + ' (informativo) · Graduación: ' + str(vac_row['anio_graduacion_buscado']) + '</div>'
             header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas</div>'
             header_html += '<div>' + req_tags + '</div></div>'
             st.markdown(header_html, unsafe_allow_html=True)
@@ -694,8 +694,8 @@ elif st.session_state.role == "empresa":
 
             result = explain_pair(
                 c_skills, req_skills, model, taxonomy,
-                cand_profile=(c_row["carrera"], int(c_row["anio_graduacion"])),
-                req_profile=(vac_row["carrera_requerida"], int(vac_row["anio_graduacion_buscado"])),
+                cand_anio_graduacion=int(c_row["anio_graduacion"]),
+                req_anio_graduacion=int(vac_row["anio_graduacion_buscado"]),
             )
 
             main_col, side_col = st.columns([2, 1])
