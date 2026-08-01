@@ -186,4 +186,3 @@ FEATURE_COLUMNS = [
     *[f"overlap_{c}" for c in CATEGORIES],
     "graduacion_ok", "semillero_investigacion", "liderazgo_estudiantil", "deporte_competitivo",
 ]
-
