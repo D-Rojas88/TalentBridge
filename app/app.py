@@ -26,7 +26,7 @@ import pandas as pd
 import streamlit as st
 
 sys.path.append(str(Path(__file__).resolve().parent.parent / "src"))
-from features import load_taxonomy, compatibility_score, profile_fit
+from features import load_taxonomy, compatibility_score, profile_fit, CATEGORIES, skill_category_map
 from explain import explain_pair
 
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -377,7 +377,7 @@ st.markdown("""
 </div>
 """, unsafe_allow_html=True)
 
-role_col1, role_col2, _ = st.columns([1, 1, 3])
+role_col1, role_col2, role_col3, _ = st.columns([1, 1, 1, 2])
 with role_col1:
     if st.button("👤 Vista candidato", type="primary" if st.session_state.role == "candidato" else "secondary",
                  use_container_width=True):
@@ -387,6 +387,11 @@ with role_col2:
     if st.button("🏢 Vista empresa", type="primary" if st.session_state.role == "empresa" else "secondary",
                  use_container_width=True):
         st.session_state.role = "empresa"
+        st.rerun()
+with role_col3:
+    if st.button("🎓 Vista universidad", type="primary" if st.session_state.role == "universidad" else "secondary",
+                 use_container_width=True):
+        st.session_state.role = "universidad"
         st.rerun()
 
 st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
@@ -793,3 +798,137 @@ elif st.session_state.role == "empresa":
             '</div>',
             unsafe_allow_html=True,
         )
+
+# ===========================================================================
+# VISTA UNIVERSIDAD (ilustrativa: datos reales calculados en vivo,
+# sin escritura ni persistencia — botones de acción son solo demostrativos)
+# ===========================================================================
+elif st.session_state.role == "universidad":
+
+    @st.cache_data
+    def compute_university_dashboard():
+        cat_map = skill_category_map(taxonomy)
+
+        # --- Directorio de empresas con vacantes activas ---
+        empresas_stats = vacantes.groupby("empresa").agg(
+            n_vacantes=("vacante_id", "count"),
+            sector=("sector", "first"),
+        ).reset_index().sort_values("n_vacantes", ascending=False)
+
+        # --- Demanda por categoria: fraccion del peso total pedido en las vacantes ---
+        demanda = {c: [] for c in CATEGORIES}
+        for _, v in vacantes.iterrows():
+            req = json.loads(v["habilidades_requeridas"])
+            total_w = sum(req.values()) or 1e-9
+            peso_por_cat = {c: 0.0 for c in CATEGORIES}
+            for skill, w in req.items():
+                peso_por_cat[cat_map[skill]] += w
+            for c in CATEGORIES:
+                demanda[c].append(peso_por_cat[c] / total_w)
+        demanda_pct = {c: float(np.mean(v)) for c, v in demanda.items()}
+
+        # --- Oferta por categoria: nivel promedio de los candidatos ---
+        oferta = {c: [] for c in CATEGORIES}
+        for _, c_row in candidatos.iterrows():
+            skills = json.loads(c_row["habilidades"])
+            niveles_por_cat = {c: [] for c in CATEGORIES}
+            for skill, nivel in skills.items():
+                niveles_por_cat[cat_map[skill]].append(nivel)
+            for c in CATEGORIES:
+                vals = niveles_por_cat[c]
+                oferta[c].append(np.mean(vals) if vals else 0.0)
+        oferta_pct = {c: float(np.mean(v)) for c, v in oferta.items()}
+
+        return empresas_stats, demanda_pct, oferta_pct
+
+    empresas_stats, demanda_pct, oferta_pct = compute_university_dashboard()
+
+    CATEGORY_LABELS = {
+        "data_science_analysis": "Análisis de datos",
+        "artificial_intelligence": "Inteligencia artificial",
+        "software_programming": "Programación",
+        "web_development": "Desarrollo web",
+        "cloud_computing": "Cloud computing",
+        "productivity_software": "Ofimática avanzada",
+        "working_with_people": "Trabajo con personas",
+        "self_management": "Autogestión",
+        "innovation_creativity": "Innovación y creatividad",
+    }
+
+    header_html = '<div class="tb-card">'
+    header_html += '<div style="display:flex; justify-content:space-between; align-items:flex-start;">'
+    header_html += '<div>'
+    header_html += '<div style="font-size:12px; color:#16a34a; font-weight:700; letter-spacing:1px;">OFICINA DE EMPLEABILIDAD</div>'
+    header_html += '<div style="font-size:24px; font-weight:800; color:#111827; margin-top:4px;">🎓 Panel Universidad EAN</div>'
+    header_html += '<div style="color:#6b7280; font-size:13px; margin-top:4px;">Datos reales del prototipo, calculados en vivo — vista ilustrativa, sin persistencia de cambios</div>'
+    header_html += '</div></div></div>'
+    st.markdown(header_html, unsafe_allow_html=True)
+
+    stat_col1, stat_col2, stat_col3, stat_col4 = st.columns(4)
+    stats = [
+        ("Empresas activas", str(vacantes["empresa"].nunique())),
+        ("Vacantes publicadas", str(len(vacantes))),
+        ("Candidatos registrados", str(len(candidatos))),
+        ("Habilidades en catálogo", str(sum(len(v) for v in taxonomy.values()))),
+    ]
+    for col, (label, value) in zip([stat_col1, stat_col2, stat_col3, stat_col4], stats):
+        with col:
+            st.markdown(
+                '<div class="tb-card" style="text-align:center; padding:14px;">'
+                '<div style="font-size:26px; font-weight:800; color:#0f172a;">' + value + '</div>'
+                '<div style="font-size:12px; color:#6b7280; margin-top:2px;">' + label + '</div>'
+                '</div>',
+                unsafe_allow_html=True,
+            )
+
+    col_left, col_right = st.columns([1.1, 1])
+
+    with col_left:
+        dir_html = '<div class="tb-card">'
+        dir_html += '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">'
+        dir_html += '<div style="font-weight:700; font-size:15px;">Directorio de empresas con vacantes activas</div>'
+        dir_html += '</div>'
+        for _, row in empresas_stats.head(8).iterrows():
+            initials = "".join([w[0] for w in row["empresa"].split()[:2]]).upper()
+            dir_html += '<div style="display:flex; align-items:center; justify-content:space-between; padding:8px 0; border-bottom:1px solid #f1f5f9;">'
+            dir_html += '<div style="display:flex; align-items:center; gap:10px;">'
+            dir_html += '<div class="tb-avatar" style="background:#6366f1; width:34px; height:34px; font-size:12px;">' + initials + '</div>'
+            dir_html += '<div><div style="font-weight:700; font-size:13px;">' + row["empresa"] + '</div>'
+            dir_html += '<div style="font-size:11px; color:#6b7280;">' + row["sector"] + '</div></div>'
+            dir_html += '</div>'
+            dir_html += '<span class="tb-tag">' + str(row["n_vacantes"]) + ' vacantes</span>'
+            dir_html += '</div>'
+        dir_html += '</div>'
+        st.markdown(dir_html, unsafe_allow_html=True)
+
+        contact_cols = st.columns(len(empresas_stats.head(3)))
+        for i, (_, row) in enumerate(empresas_stats.head(3).iterrows()):
+            with contact_cols[i]:
+                if st.button("📩 Contactar " + row["empresa"], key="uni_contact_" + row["empresa"], use_container_width=True):
+                    st.toast("✅ Solicitud de alianza enviada a " + row["empresa"], icon="📩")
+
+    with col_right:
+        gap_html = '<div class="tb-card">'
+        gap_html += '<div style="font-weight:700; font-size:15px; margin-bottom:4px;">Habilidades más pedidas vs. nivel de los candidatos</div>'
+        gap_html += '<div style="font-size:11px; color:#94a3b8; margin-bottom:12px;">Demanda relativa en vacantes activas comparada con el nivel promedio registrado por los candidatos</div>'
+        cats_sorted = sorted(CATEGORIES, key=lambda c: -demanda_pct[c])
+        for c in cats_sorted:
+            dpct = demanda_pct[c] * 100
+            opct = oferta_pct[c] * 100
+            gap_html += '<div style="margin-bottom:10px;">'
+            gap_html += '<div style="font-size:12px; font-weight:700; margin-bottom:3px;">' + CATEGORY_LABELS.get(c, c) + '</div>'
+            gap_html += '<div style="display:flex; align-items:center; gap:6px; margin-bottom:2px;">'
+            gap_html += '<span style="font-size:10px; color:#6b7280; width:52px;">Pedida</span>'
+            gap_html += '<div style="background:#e5e7eb; border-radius:6px; height:7px; flex:1;"><div style="background:#6366f1; border-radius:6px; height:7px; width:' + f"{dpct:.0f}" + '%;"></div></div>'
+            gap_html += '<span style="font-size:10px; color:#6b7280; width:30px;">' + f"{dpct:.0f}" + '%</span>'
+            gap_html += '</div>'
+            gap_html += '<div style="display:flex; align-items:center; gap:6px;">'
+            gap_html += '<span style="font-size:10px; color:#6b7280; width:52px;">Candidatos</span>'
+            gap_html += '<div style="background:#e5e7eb; border-radius:6px; height:7px; flex:1;"><div style="background:#22c55e; border-radius:6px; height:7px; width:' + f"{opct:.0f}" + '%;"></div></div>'
+            gap_html += '<span style="font-size:10px; color:#6b7280; width:30px;">' + f"{opct:.0f}" + '%</span>'
+            gap_html += '</div></div>'
+        gap_html += '</div>'
+        st.markdown(gap_html, unsafe_allow_html=True)
+
+        if st.button("📅 Crear evento con empresas", use_container_width=True):
+            st.toast("✅ Evento creado (vista ilustrativa — no se guarda)", icon="📅")
