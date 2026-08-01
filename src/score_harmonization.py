@@ -1,7 +1,7 @@
 """
 TalentBridge - Armonización glass-box <-> modelo entrenado
 
-Feedback del director: el puntaje que ve el usuario (fórmula glass-box)
+El puntaje que ve el usuario (fórmula glass-box)
 no es la predicción del modelo Gradient Boosting. Si son distintos,
 "explicar la fórmula" no es lo mismo que "explicar el modelo". Antes de
 decidir cómo armonizarlos, medimos qué tan de acuerdo están entre sí:
@@ -51,7 +51,12 @@ def main():
         cand_skills = json.loads(cand["habilidades"])
         req_skills = json.loads(vac["habilidades_requeridas"])
         graduacion_ok = profile_fit(cand["anio_graduacion"], vac["anio_graduacion_buscado"])
-        final, _, _ = compatibility_score(cand_skills, req_skills, graduacion_ok=graduacion_ok)
+        final, _, _ = compatibility_score(
+            cand_skills, req_skills, graduacion_ok=graduacion_ok,
+            semillero_investigacion=bool(cand.get("semillero_investigacion", 0)),
+            liderazgo_estudiantil=bool(cand.get("liderazgo_estudiantil", 0)),
+            deporte_competitivo=bool(cand.get("deporte_competitivo", 0)),
+        )
         glassbox_scores.append(final)
 
     glassbox_scores = np.array(glassbox_scores)

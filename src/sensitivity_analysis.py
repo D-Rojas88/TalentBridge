@@ -25,8 +25,8 @@ from features import profile_fit
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 
-DEMO_CANDIDATE_ID = "C0020"
-DEMO_VACANCY_ID = "V0016"
+DEMO_CANDIDATE_ID = "C0369"
+DEMO_VACANCY_ID = "V0105"
 PENALTY_VALUES = [0.3, 0.5, 0.7]
 
 

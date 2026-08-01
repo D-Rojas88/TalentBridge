@@ -1,14 +1,17 @@
 """
 TalentBridge - Evaluación de RANKING (no solo clasificación)
 
-Feedback del director: las métricas de train_model.py (F1, AUC, precisión,
-recall) evalúan clasificación binaria de pares candidato-vacante, pero
-TalentBridge funciona como un sistema de RECOMENDACIÓN Y ORDENAMIENTO
-(se muestran los "top 5" candidatos o vacantes). Un modelo puede tener
-buen F1 y aun así ordenar mal dentro de cada lista. Este script mide
-específicamente esa capacidad de ranking, agrupando por vacante (cada
-vacante = una "consulta" de búsqueda, cada candidato en el grupo = un
-resultado a ordenar).
+Las métricas de train_model.py (F1, AUC, precisión,
+recall) evalúan clasificación binaria de pares candidato-vacante —hoy
+derivada de binarizar el puntaje continuo del modelo de regresión con
+el umbral 0.5, no de un clasificador nativo—, pero TalentBridge
+funciona como un sistema de RECOMENDACIÓN Y ORDENAMIENTO (se muestran
+los "top 5" candidatos o vacantes). Un modelo puede tener buen F1 y
+aun así ordenar mal dentro de cada lista: F1 solo evalúa aciertos par
+por par, nunca el orden relativo entre los candidatos de una misma
+vacante. Este script mide específicamente esa capacidad de ranking,
+agrupando por vacante (cada vacante = una "consulta" de búsqueda, cada
+candidato en el grupo = un resultado a ordenar).
 
 Usa exactamente el mismo split (GroupShuffleSplit, random_state=42) que
 train_model.py, para evaluar sobre las mismas 30 vacantes de prueba

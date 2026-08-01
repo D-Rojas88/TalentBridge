@@ -159,6 +159,22 @@ def generate_candidatos(n=N_CANDIDATOS):
         # ~2 por año. Semestre 10 -> se gradúa este mismo año.
         semestres_restantes = 10 - semestre
         anio_graduacion = AÑO_BASE + int(np.ceil(semestres_restantes / 2))
+        # Semillero de investigación, liderazgo estudiantil y deporte
+        # competitivo: señales apropiadas para un candidato de primer
+        # empleo/prácticas (a diferencia de la experiencia laboral
+        # formal, que este público objetivo por definición no suele
+        # tener). Evidencia indirecta de habilidades: investigación ->
+        # pensamiento analítico; liderazgo estudiantil -> trabajo en
+        # equipo real; deporte competitivo -> disciplina y manejo del
+        # tiempo (precedente: plataformas de reclutamiento como
+        # LinkedIn/Handshake valoran esto en contratación de campus).
+        
+        prob_semillero = 0.22 + 0.015 * semestre
+        prob_liderazgo = 0.18 + 0.012 * semestre
+        prob_deporte = 0.28  # sin relación con el semestre
+        semillero_investigacion = bool(RNG.random() < prob_semillero)
+        liderazgo_estudiantil = bool(RNG.random() < prob_liderazgo)
+        deporte_competitivo = bool(RNG.random() < prob_deporte)
         rows.append({
             "candidato_id": f"C{i:04d}",
             "carrera": carrera,
@@ -166,6 +182,9 @@ def generate_candidatos(n=N_CANDIDATOS):
             "semestre": semestre,
             "anio_graduacion": anio_graduacion,
             "experiencia_meses": int(RNG.integers(0, 24)),
+            "semillero_investigacion": int(semillero_investigacion),
+            "liderazgo_estudiantil": int(liderazgo_estudiantil),
+            "deporte_competitivo": int(deporte_competitivo),
             "habilidades": json.dumps(skills, ensure_ascii=False),
         })
     return pd.DataFrame(rows)
@@ -241,6 +260,21 @@ def generate_pairs(cands: pd.DataFrame, vacs: pd.DataFrame, n_pairs=N_PARES):
         exp_penalty = min(0.25, exp_gap * 0.02)
         noise = RNG.normal(0, 0.05)
 
+        # Bono moderado por señales apropiadas a un candidato de primer
+        # empleo/prácticas (evidencia indirecta de habilidades, sin
+        # depender de experiencia laboral formal que este público no
+        # suele tener): participación en semillero de investigación y
+        # liderazgo estudiantil. Peso deliberadamente pequeño (0.03 cada
+        # uno) — son un complemento, no deben competirle el peso
+        # dominante a las habilidades mismas.
+        actividad_bonus = 0.0
+        if int(cand_row.get("semillero_investigacion", 0)) == 1:
+            actividad_bonus += 0.03
+        if int(cand_row.get("liderazgo_estudiantil", 0)) == 1:
+            actividad_bonus += 0.03
+        if int(cand_row.get("deporte_competitivo", 0)) == 1:
+            actividad_bonus += 0.03
+
         # Ajuste de disponibilidad: la etiqueta de "match" es consistente
         # con la fórmula glass-box (compatibility_score en features.py).
         # La carrera NO participa en esta lógica en absoluto — es dato
@@ -249,14 +283,16 @@ def generate_pairs(cands: pd.DataFrame, vacs: pd.DataFrame, n_pairs=N_PARES):
         # coincidencia de carrera reproduce el filtro por credenciales
         # que el proyecto busca evitar. Solo la disponibilidad (año de
         # graduación buscado) penaliza la etiqueta, con una penalización
-        # aditiva moderada para no colapsar la tasa base de match
-        
+        # aditiva moderada para no colapsar la tasa base de match (ver
+        # historial: una versión multiplicativa anterior redujo el match
+        # al 4.5% y el F1 de la clase Match a 0.62, incumpliendo el
+        # criterio técnico).
         graduacion_ok = profile_fit(cand_row["anio_graduacion"], v["anio_graduacion_buscado"])
         profile_penalty = 0.0
         if not graduacion_ok:
             profile_penalty += 0.03
 
-        true_score = np.clip(base_score - exp_penalty - profile_penalty + noise, 0, 1)
+        true_score = np.clip(base_score - exp_penalty - profile_penalty + actividad_bonus + noise, 0, 1)
         label = int(true_score >= 0.5)  # umbral de "match" documentado (ajustado de 0.55 a 0.5 al incorporar la penalización de perfil)
         rows.append({
             "candidato_id": candidato_id,
@@ -266,6 +302,9 @@ def generate_pairs(cands: pd.DataFrame, vacs: pd.DataFrame, n_pairs=N_PARES):
             "base_score": round(base_score, 4),
             "exp_gap_meses": exp_gap,
             "graduacion_ok": int(graduacion_ok),
+            "semillero_investigacion": int(cand_row.get("semillero_investigacion", 0)),
+            "liderazgo_estudiantil": int(cand_row.get("liderazgo_estudiantil", 0)),
+            "deporte_competitivo": int(cand_row.get("deporte_competitivo", 0)),
             "true_compat_score": round(true_score, 4),
             "match": label,
         })

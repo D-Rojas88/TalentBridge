@@ -55,16 +55,25 @@ def profile_fit(cand_anio_graduacion: int, req_anio_graduacion: int, tolerancia_
     return abs(cand_anio_graduacion - req_anio_graduacion) <= tolerancia_anios
 
 
-def compatibility_score(cand_skills: dict, req_skills: dict, graduacion_ok: bool = True):
+ACTIVIDAD_BONUS = 0.03  # bono por semillero de investigación / liderazgo estudiantil (cada uno)
+
+
+def compatibility_score(cand_skills: dict, req_skills: dict, graduacion_ok: bool = True,
+                         semillero_investigacion: bool = False, liderazgo_estudiantil: bool = False,
+                         deporte_competitivo: bool = False):
     """Puntaje de compatibilidad final: promedio ponderado de
     habilidades, menos penalización por ausencia total, modulado
-    además por disponibilidad (año de graduación buscado). La carrera
-    NO penaliza el puntaje — se muestra en la interfaz como dato de
-    contexto, pero no filtra ni castiga el match, por coherencia con el
-    enfoque de skills-first hiring que fundamenta el proyecto (exigir
-    coincidencia exacta de carrera reproduce el filtro por credenciales
-    que este tipo de plataformas busca evitar). El puntaje de
-    habilidades sigue siendo el factor dominante.
+    además por disponibilidad (año de graduación buscado) y un bono
+    moderado por señales apropiadas a un candidato de primer
+    empleo/prácticas (semillero de investigación, liderazgo
+    estudiantil) — evidencia indirecta de habilidades que no depende
+    de experiencia laboral formal, que este público objetivo por
+    definición no suele tener. La carrera NO penaliza el puntaje — se
+    muestra en la interfaz como dato de contexto, pero no filtra ni
+    castiga el match, por coherencia con el enfoque de skills-first
+    hiring que fundamenta el proyecto. El puntaje de habilidades sigue
+    siendo el factor dominante (el bono está deliberadamente acotado a
+    0.03 por señal, para que sea un complemento, no un sustituto).
 
     Devuelve (puntaje_final, puntaje_bruto, penalizacion_habilidades)."""
     if not req_skills:
@@ -81,7 +90,16 @@ def compatibility_score(cand_skills: dict, req_skills: dict, graduacion_ok: bool
     profile_multiplier = 1.0
     if not graduacion_ok:
         profile_multiplier -= PROFILE_MISMATCH_PENALTY
-    final = max(0.0, skills_score * profile_multiplier)
+
+    actividad_bonus = 0.0
+    if semillero_investigacion:
+        actividad_bonus += ACTIVIDAD_BONUS
+    if liderazgo_estudiantil:
+        actividad_bonus += ACTIVIDAD_BONUS
+    if deporte_competitivo:
+        actividad_bonus += ACTIVIDAD_BONUS
+
+    final = max(0.0, min(1.0, skills_score * profile_multiplier + actividad_bonus))
     return final, raw, penalty
 
 
@@ -129,6 +147,24 @@ def build_features(pairs: pd.DataFrame, taxonomy: dict, candidatos: pd.DataFrame
             graduacion_ok = profile_fit(c_row["anio_graduacion"], v_row["anio_graduacion_buscado"])
             profile_feats = {"graduacion_ok": int(graduacion_ok)}
 
+        # Señales apropiadas para candidatos de primer empleo/prácticas
+        # (no dependen de experiencia laboral formal, que este público
+        # objetivo por definición no suele tener): participación en
+        # semillero de investigación y liderazgo estudiantil.
+        actividad_feats = {}
+        if "semillero_investigacion" in row.index and pd.notna(row.get("semillero_investigacion")):
+            actividad_feats = {
+                "semillero_investigacion": int(row["semillero_investigacion"]),
+                "liderazgo_estudiantil": int(row["liderazgo_estudiantil"]),
+                "deporte_competitivo": int(row.get("deporte_competitivo", 0)),
+            }
+        elif cand_lookup is not None:
+            c_row = cand_lookup.loc[row["candidato_id"]]
+            actividad_feats = {
+                "semillero_investigacion": int(c_row.get("semillero_investigacion", 0)),
+                "liderazgo_estudiantil": int(c_row.get("liderazgo_estudiantil", 0)),
+                "deporte_competitivo": int(c_row.get("deporte_competitivo", 0)),
+            }
 
         feats.append({
             "candidato_id": row["candidato_id"],
@@ -139,6 +175,7 @@ def build_features(pairs: pd.DataFrame, taxonomy: dict, candidatos: pd.DataFrame
             "exp_gap_meses": row["exp_gap_meses"],
             **cat_scores,
             **profile_feats,
+            **actividad_feats,
             "match": row["match"],
         })
     return pd.DataFrame(feats)
@@ -147,14 +184,6 @@ def build_features(pairs: pd.DataFrame, taxonomy: dict, candidatos: pd.DataFrame
 FEATURE_COLUMNS = [
     "overlap_weighted", "coverage_ratio", "n_missing", "exp_gap_meses",
     *[f"overlap_{c}" for c in CATEGORIES],
-    "graduacion_ok",
+    "graduacion_ok", "semillero_investigacion", "liderazgo_estudiantil", "deporte_competitivo",
 ]
-# Nota de diseño: carrera_ok NO se incluye como variable del modelo.
-# No es una omisión por descuido: es una decisión metodológica explícita,
-# consistente con el enfoque de skills-first hiring del proyecto. Se
-# consideró incluirla "para demostrar empíricamente que no importa",
-# pero esa evidencia sería circular — la etiqueta de entrenamiento ya
-# no depende de la carrera (ver generate_data.py), así que el modelo
-# necesariamente la mostraría como irrelevante, sin que eso constituya
-# validación independiente. graduacion_ok sí se mantiene porque sí
-# afecta la etiqueta (representa disponibilidad, no una credencial).
+

@@ -1,0 +1,9 @@
+{
+  "n_vacantes_evaluadas": 30,
+  "n_vacantes_test_total": 30,
+  "precision@3_promedio": 0.9889,
+  "ndcg@3_promedio": 0.9901,
+  "precision@5_promedio": 0.9867,
+  "ndcg@5_promedio": 0.9885,
+  "mrr_promedio": 1.0
+}

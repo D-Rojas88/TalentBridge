@@ -33,8 +33,8 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
 MODELS_DIR = BASE_DIR / "models"
 
-DEMO_CANDIDATE_ID = "C0020"
-DEMO_COMPANY = "Nutresa"
+DEMO_CANDIDATE_ID = "C0369"
+DEMO_COMPANY = "Compensar"
 QUALIFIED_THRESHOLD = 0.6   # puntaje mínimo para considerar "calificado" (por debajo de esto: no calificado)
 SUGGESTED_THRESHOLD = 0.8   # puntaje mínimo para sugerir contactar activamente
 MAX_VACANTES_EMPRESA = 8
@@ -298,18 +298,11 @@ def render_match_body(result):
     if top_gap and top_gap != most_important["habilidad"]:
         explain_text += " Además, la brecha más severa está en " + top_gap + "."
 
-    model_color = "#e0e7ff"
-    model_text_color = "#3730a3"
-
     explain_html = '<div class="tb-card">'
     explain_html += '<div style="font-weight:700; font-size:15px; margin-bottom:10px;">Mapa de habilidades</div>'
     explain_html += radar_svg
     explain_html += '<div class="tb-explain-box">' + explain_text + '</div>'
-    explain_html += '<div class="tb-model-badge" style="background:' + model_color + '; color:' + model_text_color + ';">'
-    puntaje_pct = min(result['puntaje_modelo'] * 100, 99.9)
-    clasificacion = "Candidato viable" if result["prediccion_modelo"] == "Match" else "Candidato no viable"
-    explain_html += 'Estimación del modelo de IA (regresión): ' + clasificacion + ' — puntaje ' + f"{puntaje_pct:.1f}" + '%'
-    explain_html += '</div></div>'
+    explain_html += '</div>'
     st.markdown(explain_html, unsafe_allow_html=True)
 
     gap_chips = ""
@@ -326,13 +319,17 @@ def render_match_body(result):
 
 
 @st.cache_data
-def score_all_vacancies(cand_skills_json, cand_anio_grad):
+def score_all_vacancies(cand_skills_json, cand_anio_grad, cand_semillero, cand_liderazgo, cand_deporte):
     cand_skills_local = json.loads(cand_skills_json)
     scores = []
     for _, v in vacantes.iterrows():
         req = json.loads(v.habilidades_requeridas)
         graduacion_ok = profile_fit(cand_anio_grad, v["anio_graduacion_buscado"])
-        final_score, _, _ = compatibility_score(cand_skills_local, req, graduacion_ok=graduacion_ok)
+        final_score, _, _ = compatibility_score(
+            cand_skills_local, req, graduacion_ok=graduacion_ok,
+            semillero_investigacion=bool(cand_semillero), liderazgo_estudiantil=bool(cand_liderazgo),
+            deporte_competitivo=bool(cand_deporte),
+        )
         scores.append(final_score)
     out = vacantes.copy()
     out["score"] = scores
@@ -346,7 +343,11 @@ def score_all_candidates(req_skills_json, req_anio_grad):
     for _, c in candidatos.iterrows():
         cskills = json.loads(c.habilidades)
         graduacion_ok = profile_fit(c["anio_graduacion"], req_anio_grad)
-        final_score, _, _ = compatibility_score(cskills, req_skills, graduacion_ok=graduacion_ok)
+        final_score, _, _ = compatibility_score(
+            cskills, req_skills, graduacion_ok=graduacion_ok,
+            semillero_investigacion=bool(c["semillero_investigacion"]), liderazgo_estudiantil=bool(c["liderazgo_estudiantil"]),
+            deporte_competitivo=bool(c["deporte_competitivo"]),
+        )
         scores.append(final_score)
     out = candidatos.copy()
     out["score"] = scores
@@ -399,7 +400,9 @@ if st.session_state.role == "candidato":
 
     with tab_vacantes:
 
-        ranked = score_all_vacancies(cand_row["habilidades"], int(cand_row["anio_graduacion"]))
+        ranked = score_all_vacancies(cand_row["habilidades"], int(cand_row["anio_graduacion"]),
+                                       cand_row["semillero_investigacion"], cand_row["liderazgo_estudiantil"],
+                                       cand_row["deporte_competitivo"])
         top5 = ranked.head(5)
 
         if (st.session_state.selected_vacancy is None
@@ -418,6 +421,18 @@ if st.session_state.role == "candidato":
             greeting_html += cand_row['carrera'] + ' · semestre ' + str(cand_row['semestre']) + ' · ' + str(cand_row['experiencia_meses']) + ' meses de experiencia'
             greeting_html += '</div><div>' + tags_html + '</div></div>'
             st.markdown(greeting_html, unsafe_allow_html=True)
+
+            initials = DEMO_CANDIDATE_ID[-2:]
+            profile_html = '<div class="tb-card">'
+            profile_html += '<div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">'
+            profile_html += '<div class="tb-avatar" style="background:#0f172a;">' + initials + '</div>'
+            profile_html += '<div><div style="font-weight:700;">' + DEMO_CANDIDATE_ID + '</div>'
+            profile_html += '<div style="font-size:12px; color:#6b7280;">' + cand_row['carrera'] + '</div></div></div>'
+            profile_html += '<div class="tb-stat-row"><span>Vacantes analizadas</span><span class="tb-stat-value">' + str(len(vacantes)) + '</span></div>'
+            profile_html += '<div class="tb-stat-row"><span>Mejor compatibilidad</span><span class="tb-stat-value">' + f"{top5.iloc[0]['score']*100:.0f}" + '%</span></div>'
+            profile_html += '<div class="tb-stat-row"><span>Habilidades registradas</span><span class="tb-stat-value">' + str(len(cand_skills)) + '</span></div>'
+            profile_html += '</div>'
+            st.markdown(profile_html, unsafe_allow_html=True)
 
             st.markdown('<div style="font-weight:700; font-size:17px; margin:6px 0 10px;">Tus 5 vacantes con mayor compatibilidad</div>',
                         unsafe_allow_html=True)
@@ -453,6 +468,9 @@ if st.session_state.role == "candidato":
                 cand_skills, req_skills, model, taxonomy,
                 cand_anio_graduacion=int(cand_row["anio_graduacion"]),
                 req_anio_graduacion=int(vac_row["anio_graduacion_buscado"]),
+                semillero_investigacion=bool(cand_row["semillero_investigacion"]),
+                liderazgo_estudiantil=bool(cand_row["liderazgo_estudiantil"]),
+                deporte_competitivo=bool(cand_row["deporte_competitivo"]),
             )
 
             main_col, side_col = st.columns([2, 1])
@@ -465,7 +483,7 @@ if st.session_state.role == "candidato":
                     req_tags += ('<span class="tb-req-tag" style="background:' + tag_bg + '; color:' + tag_color + ';">'
                                  + item["habilidad"] + '</span>')
 
-                disciplina_info_txt = "🎓 Disciplina del candidato: " + cand_row['disciplina'] + " (" + cand_row['carrera'] + ") · perfil afín de la vacante: " + vac_row['disciplina_afin'] + " (informativo, no afecta el puntaje)"
+                disciplina_info_txt = "🎓 Disciplina del candidato: " + cand_row['disciplina'] + " (" + cand_row['carrera'] + ") · perfil afín de la vacante: " + vac_row['disciplina_afin']
                 grad_ok_txt = ("✅ Graduación: " + str(vac_row['anio_graduacion_buscado'])) if result["graduacion_ok"] else \
                     ("⚠️ Buscan graduados en " + str(vac_row['anio_graduacion_buscado']) + " · tú te gradúas en " + str(cand_row['anio_graduacion']))
                 carrera_color = "#f1f5f9"
@@ -491,15 +509,16 @@ if st.session_state.role == "candidato":
 
             with side_col:
                 initials = DEMO_CANDIDATE_ID[-2:]
+                pct_vacante = result['puntaje_compatibilidad'] * 100
                 profile_html = '<div class="tb-card">'
                 profile_html += '<div style="display:flex; align-items:center; gap:10px; margin-bottom:14px;">'
                 profile_html += '<div class="tb-avatar" style="background:#0f172a;">' + initials + '</div>'
                 profile_html += '<div><div style="font-weight:700;">' + DEMO_CANDIDATE_ID + '</div>'
                 profile_html += '<div style="font-size:12px; color:#6b7280;">' + cand_row['carrera'] + '</div></div></div>'
-                profile_html += '<div class="tb-stat-row"><span>Vacantes analizadas</span><span class="tb-stat-value">' + str(len(vacantes)) + '</span></div>'
-                profile_html += '<div class="tb-stat-row"><span>Mejor compatibilidad</span><span class="tb-stat-value">' + f"{top5.iloc[0]['score']*100:.0f}" + '%</span></div>'
-                profile_html += '<div class="tb-stat-row"><span>Habilidades registradas</span><span class="tb-stat-value">' + str(len(cand_skills)) + '</span></div>'
-                profile_html += '</div>'
+                profile_html += '<div style="text-align:center; padding:8px 0;">'
+                profile_html += '<div style="font-size:12px; color:#6b7280; margin-bottom:4px;">Compatibilidad con esta vacante</div>'
+                profile_html += '<div style="font-size:40px; font-weight:800; color:' + color_for(pct_vacante) + ';">' + f"{pct_vacante:.0f}" + '%</div>'
+                profile_html += '</div></div>'
                 st.markdown(profile_html, unsafe_allow_html=True)
 
                 rec_cards = ""
@@ -620,7 +639,7 @@ elif st.session_state.role == "empresa":
             header_html += '<div style="font-size:22px; font-weight:800; color:#111827; margin-top:4px;">' + vac_row['titulo'] + '</div>'
             header_html += '<div style="color:#6b7280; font-size:13px; margin-bottom:12px;">'
             header_html += vac_row['sector'] + ' · ' + vac_row['nivel'] + ' · Vacante ' + vac_row['vacante_id']
-            header_html += ' · Perfil afín: ' + vac_row['disciplina_afin'] + ' (informativo) · Graduación: ' + str(vac_row['anio_graduacion_buscado']) + '</div>'
+            header_html += ' · Perfil afín: ' + vac_row['disciplina_afin'] + ' · Graduación: ' + str(vac_row['anio_graduacion_buscado']) + '</div>'
             header_html += '<div style="font-weight:700; font-size:13px; margin-bottom:6px;">Habilidades requeridas</div>'
             header_html += '<div>' + req_tags + '</div></div>'
             st.markdown(header_html, unsafe_allow_html=True)
@@ -696,6 +715,9 @@ elif st.session_state.role == "empresa":
                 c_skills, req_skills, model, taxonomy,
                 cand_anio_graduacion=int(c_row["anio_graduacion"]),
                 req_anio_graduacion=int(vac_row["anio_graduacion_buscado"]),
+                semillero_investigacion=bool(c_row["semillero_investigacion"]),
+                liderazgo_estudiantil=bool(c_row["liderazgo_estudiantil"]),
+                deporte_competitivo=bool(c_row["deporte_competitivo"]),
             )
 
             main_col, side_col = st.columns([2, 1])

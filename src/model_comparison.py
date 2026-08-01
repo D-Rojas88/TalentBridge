@@ -87,7 +87,12 @@ def glassbox_scores_for(pairs, candidatos, vacantes):
         cand_skills = json.loads(cand["habilidades"])
         req_skills = json.loads(vac["habilidades_requeridas"])
         graduacion_ok = profile_fit(cand["anio_graduacion"], vac["anio_graduacion_buscado"])
-        final, _, _ = compatibility_score(cand_skills, req_skills, graduacion_ok=graduacion_ok)
+        final, _, _ = compatibility_score(
+            cand_skills, req_skills, graduacion_ok=graduacion_ok,
+            semillero_investigacion=bool(cand.get("semillero_investigacion", 0)),
+            liderazgo_estudiantil=bool(cand.get("liderazgo_estudiantil", 0)),
+            deporte_competitivo=bool(cand.get("deporte_competitivo", 0)),
+        )
         scores.append(final)
     return np.array(scores)
 

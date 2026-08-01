@@ -1,0 +1,8 @@
+{
+  "spearman_rho": 0.402,
+  "spearman_p_value": 2.7506103072485015e-155,
+  "pearson_r": 0.4132,
+  "pearson_p_value": 9.413730507825149e-165,
+  "tasa_acuerdo_binario": 0.7252,
+  "n_pares_evaluados": 4000
+}

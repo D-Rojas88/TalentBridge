@@ -28,10 +28,6 @@ DATA_DIR = BASE_DIR / "data"
 MODELS_DIR = BASE_DIR / "models"
 
 GAP_THRESHOLD = 0.8  # nivel mínimo para considerar la habilidad "cubierta" (verde)
-# Antes en 0.6, distinto del umbral visual de color (verde >= 80%), lo que
-# causaba contradicciones: una habilidad se veía amarilla ("por trabajar")
-# pero igual contaba como "cubierta" en el veredicto. Ahora ambos usan
-# el mismo 80%, así que el color siempre coincide con el veredicto.
 
 RECOMMENDATION_TEMPLATES = {
     "data_science_analysis": "Refuerza {skill} con el curso de Analítica de Datos de la Universidad EAN, o 'Google Data Analytics' en Coursera.",
@@ -47,13 +43,17 @@ RECOMMENDATION_TEMPLATES = {
 
 
 def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy: dict,
-                  cand_anio_graduacion: int = None, req_anio_graduacion: int = None):
+                  cand_anio_graduacion: int = None, req_anio_graduacion: int = None,
+                  semillero_investigacion: bool = False, liderazgo_estudiantil: bool = False,
+                  deporte_competitivo: bool = False):
     """cand_anio_graduacion / req_anio_graduacion: año de graduación del
-    candidato y el que busca la vacante. Si no se dan, se asume que la
-    disponibilidad encaja (compatibilidad solo por habilidades) — útil
-    para pruebas rápidas. La carrera NO participa en este cálculo: es
-    dato de contexto informativo que se muestra aparte en la interfaz,
-    no un criterio de ajuste de perfil (ver features.py, profile_fit)."""
+    candidato y el que busca la vacante. semillero_investigacion /
+    liderazgo_estudiantil: señales del candidato apropiadas para
+    primer empleo/prácticas (ver compatibility_score). Si no se dan,
+    se asume que la disponibilidad encaja y no hay bono — útil para
+    pruebas rápidas. La carrera NO participa en este cálculo: es dato
+    de contexto informativo que se muestra aparte en la interfaz, no
+    un criterio de ajuste de perfil (ver features.py, profile_fit)."""
     cat_map = skill_category_map(taxonomy)
     total_w = sum(required_skills.values()) or 1e-9
 
@@ -106,7 +106,9 @@ def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy:
     # lista de vacantes sugeridas, así que nunca se contradice entre
     # pantallas.
     puntaje_habilidades, puntaje_bruto, penalizacion = compatibility_score(
-        candidate_skills, required_skills, graduacion_ok=graduacion_ok
+        candidate_skills, required_skills, graduacion_ok=graduacion_ok,
+        semillero_investigacion=semillero_investigacion, liderazgo_estudiantil=liderazgo_estudiantil,
+        deporte_competitivo=deporte_competitivo,
     )
 
     # Predicción del modelo entrenado (regresor), como validación
@@ -118,6 +120,9 @@ def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy:
         "vacante_habilidades": json.dumps(required_skills, ensure_ascii=False),
         "exp_gap_meses": 0, "match": 0,
         "graduacion_ok": int(graduacion_ok),
+        "semillero_investigacion": int(semillero_investigacion),
+        "liderazgo_estudiantil": int(liderazgo_estudiantil),
+        "deporte_competitivo": int(deporte_competitivo),
     }])
     feat_df = build_features(pair_df, taxonomy)
     X = feat_df[FEATURE_COLUMNS]
@@ -140,6 +145,9 @@ def explain_pair(candidate_skills: dict, required_skills: dict, model, taxonomy:
         "puntaje_bruto": round(float(puntaje_bruto), 4),
         "penalizacion_aplicada": round(float(penalizacion), 4),
         "graduacion_ok": graduacion_ok,
+        "semillero_investigacion": semillero_investigacion,
+        "liderazgo_estudiantil": liderazgo_estudiantil,
+        "deporte_competitivo": deporte_competitivo,
         "prediccion_modelo": prediccion,
         "puntaje_modelo": round(puntaje_modelo, 4),
         "confianza_modelo": round(puntaje_modelo if prediccion == "Match" else 1 - puntaje_modelo, 4),

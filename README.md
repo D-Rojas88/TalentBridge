@@ -1,6 +1,6 @@
 # TalentBridge — Prototipo funcional
 
-TalentBridge Tool: prototipo híbrido de matching de talento universitario basado en habilidades y explicaciones auditables.
+Prototipo híbrido de matching de talento universitario basado en habilidades y explicaciones auditables.
 
 ## Cómo correrlo
 
@@ -64,6 +64,35 @@ talentbridge/
     └── app.py                   # demo interactiva Streamlit (vista candidato + vista empresa)
 ```
 
+## Resultado ya verificado
+
+- **F1 = 0.888** sobre el conjunto de prueba (criterio de éxito del anteproyecto: ≥ 0.75 ✅)
+- **AUC = 0.977**
+- **R² = 0.916**, **MAE = 0.043** (el modelo es de regresión: predice el
+  puntaje continuo directamente, no una clase binaria — ver sección
+  siguiente)
+- **División train/test agrupada por vacante** (`GroupShuffleSplit`, no por
+  par aleatorio): 90 vacantes en entrenamiento, 30 en prueba, con
+  **cero solapamiento** verificado explícitamente en el código.
+- Variable más determinante: overlap ponderado de habilidades (~90-93%
+  de la importancia del modelo, el número exacto varía un poco cada
+  vez que se regeneran los datos — ver nota abajo), seguida de la
+  brecha de experiencia (~5-6%). Las tres señales nuevas (semillero de
+  investigación, liderazgo estudiantil, deporte competitivo — ver
+  sección "Señales de actividad extracurricular") tienen cada una
+  peso pequeño pero genuino (~0.4-0.6%), similar al de disponibilidad.
+- Corre `python train_model.py` para ver el número exacto de tu última
+  ejecución (queda también guardado en `models/metrics.json`).
+
+**Nota sobre por qué los números varían entre ejecuciones:**
+`generate_data.py` usa un único generador aleatorio con semilla fija —
+determinístico, pero cualquier cambio en el código que agregue o quite
+una llamada a ese generador desplaza toda la secuencia aleatoria que viene después,
+produciendo candidatos y habilidades distintos a los de antes. Por eso
+el % exacto de `overlap_weighted` se mueve un poco (89%, 91%, 93%)
+cada vez que se toca `generate_data.py` — no es inestabilidad del
+modelo, es una consecuencia esperada de cómo funciona el generador.
+
 ### ¿Por qué un modelo de regresión y no un clasificador?
 
 La primera versión usaba `GradientBoostingClassifier`. Se cambió a
@@ -77,6 +106,23 @@ etiqueta binaria tiende a comprimir sus probabilidades hacia 0 o 1,
 lo cual limita cuánto puede parecerse en orden a un puntaje continuo
 como el de la fórmula.
 
+### Señales de actividad extracurricular
+
+Además de habilidades y disponibilidad, el candidato tiene tres
+señales booleanas apropiadas para un perfil de **primer empleo o
+prácticas** (a diferencia de la experiencia laboral formal, que este
+público objetivo por definición no suele tener):
+
+- `semillero_investigacion` — participación en semillero de investigación
+- `liderazgo_estudiantil` — rol de liderazgo en una organización estudiantil
+- `deporte_competitivo` — participación deportiva competitiva (precedente:
+  plataformas de reclutamiento de campus como LinkedIn/Handshake sí
+  valoran esto como señal de disciplina y manejo del tiempo)
+
+Cada una aporta un bono moderado (`ACTIVIDAD_BONUS = 0.03`) tanto en la
+etiqueta de entrenamiento como en la fórmula glass-box — nunca
+dominan el puntaje, son un complemento.
+
 ### Métricas de ranking (no solo clasificación)
 
 TalentBridge funciona como un sistema de **recomendación y
@@ -86,10 +132,10 @@ agrupando por vacante:
 
 | Métrica | Valor aproximado |
 |---|---|
-| Precision@3 | ~0.96 |
-| NDCG@3 | ~0.98 |
-| Precision@5 | ~0.89 |
-| NDCG@5 | ~0.96 |
+| Precision@3 | ~0.99 |
+| NDCG@3 | ~0.99 |
+| Precision@5 | ~0.99 |
+| NDCG@5 | ~0.99 |
 | MRR | ~1.0 |
 
 **Interpretación honesta:** estos valores son muy altos, lo cual es
@@ -106,9 +152,9 @@ modelo entrenado no son la misma cosa — ver la sección siguiente.
 
 | Métrica | Valor aproximado |
 |---|---|
-| Correlación de Spearman (¿ordenan igual?) | ~0.38 |
-| Correlación de Pearson | ~0.39 |
-| Tasa de acuerdo en decisión binaria (umbral 0.5) | ~78% |
+| Correlación de Spearman (¿ordenan igual?) | ~0.40 |
+| Correlación de Pearson | ~0.41 |
+| Tasa de acuerdo en decisión binaria (umbral 0.5) | ~73-78% |
 
 La correlación de orden es moderada, no perfecta. Es un hallazgo real,
 documentado: la fórmula glass-box y el modelo entrenado
@@ -130,6 +176,9 @@ mantiene igual en 4 a 5 de 5 casos.
 
 ## Cómo se calcula el "match" que ve el usuario
 
+Es importante para la sustentación distinguir dos cosas distintas que
+conviven en la app:
+
 1. **El modelo de Machine Learning** (`GradientBoostingRegressor`,
    entrenado en `train_model.py`) — predice directamente un **puntaje
    continuo** (`predict()`, ej. 0.73), del cual se deriva la etiqueta
@@ -147,6 +196,9 @@ mantiene igual en 4 a 5 de 5 casos.
      (0%) en alguna habilidad pedida.
    - **Ajuste por disponibilidad**: coincidencia exacta con el año de
      graduación buscado por la vacante.
+   - **Bono moderado** por semillero de investigación, liderazgo
+     estudiantil o deporte competitivo (ver sección "Señales de
+     actividad extracurricular").
 
    **La carrera no participa en el puntaje en absoluto** — ni en la
    fórmula, ni como feature del modelo, ni en la etiqueta de
@@ -156,7 +208,14 @@ mantiene igual en 4 a 5 de 5 casos.
    diseño explícita: exigir coincidencia de carrera reproduce el
    filtro por credenciales que el enfoque de *skills-first hiring* del
    proyecto busca evitar (ver `data/taxonomia_estandarizada.md`,
-   sección 5).
+   sección 5). Por el mismo motivo se descartó incluir la carrera como
+   feature "solo para demostrar que el modelo la ignora" — sería un
+   argumento circular, dado que la etiqueta de entrenamiento nunca
+   dependió de ella.
+
+   Esta capa es intencionalmente auditable, para poder explicar en la
+   sustentación exactamente por qué salió cada número, sin depender de
+   una caja negra ni de librerías externas tipo SHAP.
 
 ## Taxonomía de habilidades
 
@@ -185,8 +244,8 @@ skills-first hiring del proyecto.
 
 ## Vista candidato
 
-Candidato fijo de demo: `C0020` (Economía, buenos matches con
-vacantes de varios sectores). Muestra sus 5 vacantes con mayor
+Candidato fijo de demo: `C0369` (Administración, con semillero de
+investigación y deporte competitivo, buenos matches ~95%, 90%, 84%). Muestra sus 5 vacantes con mayor
 compatibilidad; al abrir una, se ve: habilidades requeridas (verde =
 cubierta, amarillo = brecha), chip informativo de disciplina + chip de
 disponibilidad (graduación), veredicto claro, radar de habilidades,
@@ -197,7 +256,7 @@ explícitamente como "próximamente").
 
 ## Vista empresa
 
-Empresa fija de demo: `Nutresa` (sus vacantes con mejor match,
+Empresa fija de demo: `Compensar` (sus vacantes con mejor match,
 ordenadas por candidatos calificados). No todos los 600 candidatos
 "aplican" a cada vacante: se simula de forma determinista quién aplicó,
 combinando una tasa base de aplicaciones "a ciegas" con un impulso
@@ -213,12 +272,15 @@ de hoja de vida simulado. También tiene pestañas de **Eventos** y
 poblarse con los segmentos de `clustering.ipynb` en una siguiente
 iteración).
 
-Vacante recomendada para la demo en vivo: **V0081** (4 candidatos por
-encima del 80%, el mejor llega a ~82%).
+Vacante recomendada para la demo en vivo: **V0105** (6 candidatos por
+encima del 80%, el mejor llega a ~87%).
 
 **Nota:** los IDs de vacante/candidato de demo pueden cambiar cada vez
 que se regenera el dataset (`generate_data.py` usa semilla fija, pero
-la asignación exacta de IDs depende del orden de generación). 
+la asignación exacta de IDs depende del orden de generación). Si algo
+no cuadra, corre el pequeño script de búsqueda que identifica el mejor
+candidato/vacante de demo con los datos actuales (documentado en el
+historial de la conversación de desarrollo) antes de la sustentación.
 
 ## Umbrales usados (documentados en el código)
 
@@ -232,3 +294,8 @@ la asignación exacta de IDs depende del orden de generación).
 | `BASE_APPLY_PROB` | 3% | probabilidad base de que cualquier candidato aplique (aplicaciones "a ciegas") |
 | `SCORE_APPLY_BOOST` | 0.55 | cuánto aumenta esa probabilidad según la compatibilidad (autoselección) |
 
+
+- Ensayar la demo en vivo con el candidato/vacante ya validados arriba.
+- Llevar impresas las métricas (`models/metrics.json`,
+  `models/ranking_metrics.json`, `models/score_harmonization.json`,
+  `models/model_comparison.json`) para preguntas técnicas.
